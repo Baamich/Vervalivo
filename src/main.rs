@@ -9,10 +9,12 @@ mod downloads;
 mod efirra;
 mod errors;
 mod extensions;
+mod extwin;
 mod history;
 mod import;
 mod keys;
 mod menu;
+mod mixer;
 mod page_translate;
 mod pages;
 mod passwords;
@@ -90,6 +92,7 @@ fn run() -> Result<(), String> {
     }
     let data_dir = root.join("Profile").to_string_lossy().into_owned();
     let restore = session::load(&root).unwrap_or_default();
+    session::backup(&root, &restore);
     let class = single::class_name(&root);
     register_class(&class)?;
     // Efirra находит основной профиль Vervalivo по реестру
@@ -179,6 +182,21 @@ fn autohide_taskbar_edges(window: HWND) -> [bool; 4] {
         };
         unsafe { SHAppBarMessage(ABM_GETAUTOHIDEBAREX, &mut data) != 0 }
     })
+}
+
+/// Рабочая область монитора окна (без закреплённой панели задач; с автоскрытой — весь монитор).
+fn work_rect(window: HWND) -> Option<RECT> {
+    use windows::Win32::Graphics::Gdi::{
+        GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+    };
+    let mut info = MONITORINFO {
+        cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    let monitor = unsafe { MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST) };
+    unsafe { GetMonitorInfoW(monitor, &mut info) }
+        .as_bool()
+        .then_some(info.rcWork)
 }
 
 /// Пересчитать рамку окна: без системного заголовка (`WM_NCCALCSIZE`).
@@ -358,6 +376,13 @@ extern "system" fn window_proc(window: HWND, msg: u32, wparam: WPARAM, lparam: L
             push(Event::CoverCheck);
             LRESULT(0)
         }
+        WM_TIMER if wparam.0 == browser::STUCK_TIMER => {
+            unsafe {
+                let _ = KillTimer(Some(window), browser::STUCK_TIMER);
+            }
+            push(Event::StuckCheck);
+            LRESULT(0)
+        }
         WM_TIMER if wparam.0 == browser::ADOPT_TIMER => {
             unsafe {
                 let _ = KillTimer(Some(window), browser::ADOPT_TIMER);
@@ -372,31 +397,49 @@ extern "system" fn window_proc(window: HWND, msg: u32, wparam: WPARAM, lparam: L
                 return DefWindowProcW(window, msg, wparam, lparam);
             }
             let params = &mut *(lparam.0 as *mut NCCALCSIZE_PARAMS);
-            let top = params.rgrc[0].top;
+            let whole = params.rgrc[0];
+            let top = whole.top;
             let result = DefWindowProcW(window, msg, wparam, lparam);
             params.rgrc[0].top = top;
             if IsZoomed(window).as_bool() {
-                // развёрнутое окно Windows выносит за край экрана на толщину рамки
-                let dpi = windows::Win32::UI::HiDpi::GetDpiForWindow(window);
-                let frame = windows::Win32::UI::HiDpi::GetSystemMetricsForDpi(SM_CYFRAME, dpi)
-                    + windows::Win32::UI::HiDpi::GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
-                params.rgrc[0].top += frame;
-                // автоскрытая панель задач: окно во весь монитор Windows считает полноэкранным
-                // и панель не выдвигает. Оставляем ей 2 точки у её края, как Chrome
-                let edges = autohide_taskbar_edges(window);
-                let rect = &mut params.rgrc[0];
-                if edges[0] {
-                    rect.left += AUTOHIDE_GAP;
+                // развёрнутое окно Windows выносит за край экрана на толщину рамки: страница —
+                // это всё окно в пределах рабочей области (у края автоскрытой панели окно уже
+                // короче, см. WM_GETMINMAXINFO)
+                if let Some(mon) = work_rect(window) {
+                    params.rgrc[0] = RECT {
+                        left: whole.left.max(mon.left),
+                        top: whole.top.max(mon.top),
+                        right: whole.right.min(mon.right),
+                        bottom: whole.bottom.min(mon.bottom),
+                    };
                 }
-                if edges[1] {
-                    rect.top += AUTOHIDE_GAP;
-                }
-                if edges[2] {
-                    rect.right -= AUTOHIDE_GAP;
-                }
-                if edges[3] {
-                    rect.bottom -= AUTOHIDE_GAP;
-                }
+            }
+            result
+        },
+        WM_GETMINMAXINFO => unsafe {
+            let result = DefWindowProcW(window, msg, wparam, lparam);
+            // автоскрытая панель задач: окно во весь монитор Windows считает полноэкранным и
+            // панель не выдвигает (так было 01.12). У края панели развёрнутое окно кончается на
+            // 2 точки раньше края экрана: мышь там попадает уже не в окно, панель выезжает
+            let info = &mut *(lparam.0 as *mut MINMAXINFO);
+            let dpi = windows::Win32::UI::HiDpi::GetDpiForWindow(window);
+            let frame = windows::Win32::UI::HiDpi::GetSystemMetricsForDpi(SM_CXFRAME, dpi)
+                + windows::Win32::UI::HiDpi::GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
+            let cut = frame + AUTOHIDE_GAP;
+            let [left, top, right, bottom] = autohide_taskbar_edges(window);
+            if left {
+                info.ptMaxPosition.x += cut;
+                info.ptMaxSize.x -= cut;
+            }
+            if top {
+                info.ptMaxPosition.y += cut;
+                info.ptMaxSize.y -= cut;
+            }
+            if right {
+                info.ptMaxSize.x -= cut;
+            }
+            if bottom {
+                info.ptMaxSize.y -= cut;
             }
             result
         },

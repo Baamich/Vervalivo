@@ -90,18 +90,24 @@ pub fn running(root: &Path) -> bool {
 /// Уже запущен — передать ему адреса. `true` — передали, нам выходить.
 pub fn forward(root: &Path, targets: &[String]) -> bool {
     let name = HSTRING::from(format!("Local\\Vervalivo-{:016x}", hash(root)));
-    // мьютекс держим до конца процесса: по нему следующие запуски видят, что мы есть
-    let mutex = unsafe { CreateMutexW(None, false, &name) };
-    let exists = mutex.is_ok() && unsafe { GetLastError() } == ERROR_ALREADY_EXISTS;
-    std::mem::forget(mutex);
-    if !exists {
-        return false;
-    }
     let class = class_name(root);
     let data = encode(targets);
-    // первый экземпляр мог ещё не успеть создать окно
+    // первый экземпляр мог ещё не успеть создать окно, а закрывающийся окон уже не имеет и
+    // ждёт свой процесс WebView2 — тогда ждём, пока он уйдёт, и запускаемся сами
     let start = Instant::now();
-    while start.elapsed() < Duration::from_secs(5) {
+    while start.elapsed() < Duration::from_secs(10) {
+        // мьютекс держим до конца процесса: по нему следующие запуски видят, что мы есть
+        let mutex = unsafe { CreateMutexW(None, false, &name) };
+        let exists = mutex.is_ok() && unsafe { GetLastError() } == ERROR_ALREADY_EXISTS;
+        if !exists {
+            std::mem::forget(mutex);
+            return false;
+        }
+        if let Ok(mutex) = mutex {
+            unsafe {
+                let _ = CloseHandle(mutex);
+            }
+        }
         if let Ok(window) = unsafe { FindWindowW(&class, PCWSTR::null()) } {
             let cds = COPYDATASTRUCT {
                 dwData: MAGIC,
@@ -126,6 +132,7 @@ pub fn forward(root: &Path, targets: &[String]) -> bool {
         std::thread::sleep(Duration::from_millis(100));
     }
     // окна так и нет (первый завис или падает) — запускаемся сами
+    std::mem::forget(unsafe { CreateMutexW(None, false, &name) });
     false
 }
 

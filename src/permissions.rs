@@ -141,6 +141,34 @@ pub unsafe fn list(view: &ICoreWebView2, done: impl FnOnce(Vec<serde_json::Value
     let _ = profile.GetNonDefaultPermissionSettings(&handler);
 }
 
+/// Запретить сайту навсегда: запись в профиль прямо, а не только «запомнить ответ» на
+/// вопрос — так запрет держится и для следующих вопросов того же вида.
+pub unsafe fn block(view: &ICoreWebView2, origin: &str, kind_key: &str) {
+    let (Some(profile), Some(k)) = (profile(view), kind(kind_key)) else {
+        return;
+    };
+    let handler = SetPermissionStateCompletedHandler::create(Box::new(|_| Ok(())));
+    let _ = profile.SetPermissionState(
+        k,
+        &HSTRING::from(origin),
+        COREWEBVIEW2_PERMISSION_STATE_DENY,
+        &handler,
+    );
+}
+
+/// Сайту можно запускать звук без щелчка (как Chrome делает для сайтов, где человек уже
+/// слушал звук).
+pub unsafe fn allow_autoplay(view: &ICoreWebView2, origin: &str) {
+    let Some(profile) = profile(view) else { return };
+    let handler = SetPermissionStateCompletedHandler::create(Box::new(|_| Ok(())));
+    let _ = profile.SetPermissionState(
+        COREWEBVIEW2_PERMISSION_KIND_AUTOPLAY,
+        &HSTRING::from(origin),
+        COREWEBVIEW2_PERMISSION_STATE_ALLOW,
+        &handler,
+    );
+}
+
 /// Забыть ответ: сайт спросит снова. `done` — когда профиль записал.
 pub unsafe fn reset(
     view: &ICoreWebView2,

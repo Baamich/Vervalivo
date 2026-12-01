@@ -1,0 +1,242 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Vervalivo — рисунок страницы ошибки</title>
+<style>
+  :root {
+    --sky: #0e1322; --sky-2: #182038; --sky-3: #222b47; --line: #26304d;
+    --text: #e6e9f2; --dim: #8a93ad; --dawn: #f2a65a; --dawn-2: #e0904a;
+    --fur: #2b3557; --fur-line: #46527e; --ink: #0a0e1a;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #080b14; color: var(--text); font: 14px "Segoe UI", sans-serif; padding: 28px; }
+  h1 { font: 600 22px Bahnschrift, "Segoe UI", sans-serif; margin: 0 0 4px; }
+  .lead { color: var(--dim); margin: 0 0 24px; max-width: 900px; line-height: 1.45; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(380px, 1fr)); gap: 20px; }
+  figure { margin: 0; }
+  figcaption { display: flex; gap: 10px; align-items: baseline; margin-bottom: 8px; }
+  figcaption b { font: 600 15px Bahnschrift, "Segoe UI", sans-serif; color: var(--dawn); }
+  figcaption span { color: var(--dim); font-size: 13px; }
+  .scr { height: 330px; border-radius: 12px; border: 1px solid var(--line); background: var(--sky);
+         display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 18px; text-align: center; }
+  .scr svg { width: 220px; height: 140px; margin-bottom: 14px; overflow: visible; }
+  .scr h2 { font: 600 19px Bahnschrift, "Segoe UI", sans-serif; margin: 0 0 6px; }
+  .scr p { color: var(--dim); margin: 0 0 14px; font-size: 13px; line-height: 1.45; max-width: 300px; }
+  .scr button { height: 32px; padding: 0 16px; border-radius: 8px; border: 1px solid var(--dawn); background: transparent; color: var(--dawn); font: 13px "Segoe UI", sans-serif; }
+  /* движение — только прозрачность и сдвиг: видеокарта, без нагрузки на процессор */
+  .blink { animation: blink 2.4s ease-in-out infinite; }
+  .blink.b2 { animation-delay: .8s; } .blink.b3 { animation-delay: 1.6s; }
+  @keyframes blink { 0%, 100% { opacity: .15; } 50% { opacity: 1; } }
+  .sway { animation: sway 4s ease-in-out infinite; transform-box: fill-box; transform-origin: 50% 0; }
+  @keyframes sway { 0%, 100% { transform: rotate(-4deg); } 50% { transform: rotate(4deg); } }
+  .drift { animation: drift 5s ease-in-out infinite; }
+  @keyframes drift { 0%, 100% { transform: translate(0, 0); } 50% { transform: translate(4px, -5px); } }
+  .rise { animation: rise 3s ease-out infinite; }
+  @keyframes rise { 0% { opacity: 0; transform: translateY(6px); } 40% { opacity: .8; } 100% { opacity: 0; transform: translateY(-14px); } }
+</style>
+</head>
+<body>
+<h1>Рисунок для страницы ошибки</h1>
+<p class="lead">16 вариантов в той же палитре, что кот на луне в экране сна. Подпись и кнопка — как на настоящей странице ошибки. Движение лёгкое (только прозрачность и сдвиг). Выбери номер — его и поставлю; под разные ошибки (нет интернета, сайт не найден, не отвечает) можно взять и разные.</p>
+
+<svg width="0" height="0" style="position:absolute">
+  <defs>
+    <symbol id="cat" viewBox="78 44 84 96">
+      <path fill="#0a0e1a" d="M84 138 Q80 96 98 84 Q92 72 96 58 L100 46 L108 58 Q112 57 116 58 L124 46 L126 60 Q130 72 122 84 Q140 96 136 138Z"/>
+      <path d="M132 130 Q160 132 158 112 Q156 100 146 104" stroke="#0a0e1a" stroke-width="7" fill="none" stroke-linecap="round"/>
+    </symbol>
+    <symbol id="catLight" viewBox="78 44 84 96">
+      <path fill="#2b3557" stroke="#46527e" stroke-width="2" d="M84 138 Q80 96 98 84 Q92 72 96 58 L100 46 L108 58 Q112 57 116 58 L124 46 L126 60 Q130 72 122 84 Q140 96 136 138Z"/>
+      <path d="M132 130 Q160 132 158 112 Q156 100 146 104" stroke="#46527e" stroke-width="7" fill="none" stroke-linecap="round"/>
+    </symbol>
+    <g id="stars" fill="#e6e9f2">
+      <circle cx="14" cy="16" r="1" class="blink"/><circle cx="196" cy="12" r="1.2" class="blink b2"/>
+      <circle cx="60" cy="8" r=".9" class="blink b3"/><circle cx="168" cy="40" r=".8" class="blink"/>
+    </g>
+  </defs>
+</svg>
+
+<div class="grid">
+
+<figure><figcaption><b>1</b><span>Выдернутая вилка</span></figcaption><div class="scr">
+<svg viewBox="0 0 220 140"><use href="#stars"/>
+  <use href="#catLight" x="6" y="56" width="58" height="66"/>
+  <rect x="160" y="58" width="40" height="48" rx="8" fill="#2b3557" stroke="#46527e" stroke-width="2"/>
+  <rect x="172" y="74" width="4" height="12" rx="2" fill="#0a0e1a"/><rect x="184" y="74" width="4" height="12" rx="2" fill="#0a0e1a"/>
+  <path d="M40 124 Q80 136 96 110 Q106 92 116 86" stroke="#8a93ad" stroke-width="4" fill="none" stroke-linecap="round"/>
+  <rect x="114" y="74" width="22" height="24" rx="5" fill="#f2a65a"/>
+  <path d="M136 80 h10 M136 92 h10" stroke="#e0904a" stroke-width="4" stroke-linecap="round"/>
+  <path d="M150 74 l4 -6 M152 86 h6 M150 98 l4 6" stroke="#f2a65a" stroke-width="2" stroke-linecap="round" class="blink"/>
+</svg>
+<h2>Сайт не отвечает</h2><p>example.com не принимает подключение: сайт недоступен или его блокирует сеть.</p><button>Обновить</button></div></figure>
+
+<figure><figcaption><b>2</b><span>Сломанный мост</span></figcaption><div class="scr">
+<svg viewBox="0 0 220 140"><use href="#stars"/>
+  <circle cx="186" cy="28" r="14" fill="#f2a65a" opacity=".9"/>
+  <path d="M0 86 H74 L84 140 H0Z" fill="#2b3557"/><path d="M146 86 H220 V140 H136Z" fill="#2b3557"/>
+  <g fill="#46527e"><rect x="74" y="84" width="10" height="5" rx="1"/><rect x="86" y="85" width="10" height="5" rx="1"/>
+    <rect x="124" y="85" width="10" height="5" rx="1"/><rect x="136" y="84" width="10" height="5" rx="1"/></g>
+  <g class="sway"><rect x="98" y="88" width="9" height="5" rx="1" fill="#46527e" transform="rotate(38 98 88)"/></g>
+  <path d="M74 80 Q95 92 98 88 M146 80 Q125 92 122 88" stroke="#8a93ad" stroke-width="1.5" fill="none"/>
+  <rect x="105" y="112" width="8" height="4" rx="1" fill="#46527e" class="drift" transform="rotate(-20 109 114)"/>
+  <use href="#catLight" x="20" y="46" width="34" height="40"/>
+</svg>
+<h2>Сайт не отвечает</h2><p>example.com не принимает подключение: сайт недоступен или его блокирует сеть.</p><button>Обновить</button></div></figure>
+
+<figure><figcaption><b>3</b><span>Самолётик в тучке</span></figcaption><div class="scr">
+<svg viewBox="0 0 220 140"><use href="#stars"/>
+  <path d="M20 112 Q60 40 100 70 Q120 86 128 74" stroke="#8a93ad" stroke-width="2" stroke-dasharray="4 6" fill="none"/>
+  <g fill="#2b3557"><circle cx="150" cy="84" r="26"/><circle cx="178" cy="92" r="20"/><circle cx="124" cy="96" r="18"/><rect x="120" y="92" width="76" height="22" rx="11"/></g>
+  <g class="drift"><path d="M118 62 L150 80 L126 84 Z" fill="#f2a65a"/><path d="M126 84 L150 80 L132 94Z" fill="#e0904a"/></g>
+  <g fill="#46527e"><circle cx="160" cy="100" r="14"/><circle cx="140" cy="104" r="10"/></g>
+</svg>
+<h2>Сайт не отвечает</h2><p>example.com не принимает подключение: сайт недоступен или его блокирует сеть.</p><button>Обновить</button></div></figure>
+
+<figure><figcaption><b>4</b><span>Тарелка без сигнала</span></figcaption><div class="scr">
+<svg viewBox="0 0 220 140"><use href="#stars"/>
+  <path d="M60 128 L84 92 L108 128" stroke="#46527e" stroke-width="5" fill="none" stroke-linecap="round"/>
+  <path d="M46 60 A46 46 0 0 0 112 112 Z" fill="#2b3557" stroke="#46527e" stroke-width="2"/>
+  <path d="M79 86 L108 58" stroke="#8a93ad" stroke-width="3"/><circle cx="110" cy="56" r="5" fill="#f2a65a"/>
+  <g fill="none" stroke="#8a93ad" stroke-width="3" stroke-linecap="round">
+    <path d="M124 46 A18 18 0 0 1 124 70" class="blink"/><path d="M136 36 A32 32 0 0 1 136 80" class="blink b2" opacity=".6"/>
+    <path d="M148 26 A46 46 0 0 1 148 90" class="blink b3" opacity=".3"/></g>
+  <path d="M176 40 l14 14 M190 40 l-14 14" stroke="#f2a65a" stroke-width="3" stroke-linecap="round"/>
+</svg>
+<h2>Сайт не отвечает</h2><p>example.com не принимает подключение: сайт недоступен или его блокирует сеть.</p><button>Обновить</button></div></figure>
+
+<figure><figcaption><b>5</b><span>Маяк без огня</span></figcaption><div class="scr">
+<svg viewBox="0 0 220 140"><use href="#stars"/>
+  <path d="M70 140 Q80 112 110 110 Q142 112 150 140Z" fill="#2b3557"/>
+  <path d="M96 112 L102 50 H118 L124 112Z" fill="#46527e"/>
+  <path d="M98 92 H122 L121 100 H99Z M100 70 H120 L119 78 H101Z" fill="#2b3557"/>
+  <rect x="98" y="34" width="24" height="16" rx="3" fill="#182038" stroke="#8a93ad" stroke-width="2"/>
+  <path d="M96 34 L110 22 L124 34Z" fill="#8a93ad"/>
+  <path d="M106 42 q4 -4 8 0" stroke="#26304d" stroke-width="2" fill="none"/>
+  <g stroke="#46527e" stroke-width="2" fill="none" stroke-linecap="round" class="drift">
+    <path d="M10 126 q10 -6 20 0 t20 0"/><path d="M160 122 q10 -6 20 0 t20 0"/><path d="M30 136 q10 -6 20 0"/></g>
+</svg>
+<h2>Сайт не отвечает</h2><p>example.com не принимает подключение: сайт недоступен или его блокирует сеть.</p><button>Обновить</button></div></figure>
+
+<figure><figcaption><b>6</b><span>Луна на проводе</span></figcaption><div class="scr">
+<svg viewBox="0 0 220 140"><use href="#stars"/>
+  <circle cx="96" cy="56" r="44" fill="#f2a65a" opacity=".9"/>
+  <circle cx="78" cy="42" r="8" fill="#e0904a" opacity=".5"/><circle cx="112" cy="74" r="10" fill="#e0904a" opacity=".45"/>
+  <path d="M120 92 Q140 120 160 104" stroke="#8a93ad" stroke-width="4" fill="none" stroke-linecap="round"/>
+  <g class="sway"><rect x="156" y="100" width="20" height="16" rx="4" fill="#46527e"/>
+    <path d="M162 116 v8 M170 116 v8" stroke="#8a93ad" stroke-width="3" stroke-linecap="round"/></g>
+  <rect x="150" y="128" width="30" height="10" rx="3" fill="#2b3557"/>
+</svg>
+<h2>Сайт не отвечает</h2><p>example.com не принимает подключение: сайт недоступен или его блокирует сеть.</p><button>Обновить</button></div></figure>
+
+<figure><figcaption><b>7</b><span>Телескоп и пропавшая звезда</span></figcaption><div class="scr">
+<svg viewBox="0 0 220 140"><use href="#stars"/>
+  <path d="M70 136 L96 96 L122 136 M96 96 V136" stroke="#46527e" stroke-width="4" fill="none" stroke-linecap="round"/>
+  <g transform="rotate(-32 96 96)"><rect x="70" y="86" width="74" height="18" rx="5" fill="#2b3557" stroke="#46527e" stroke-width="2"/>
+    <rect x="142" y="82" width="14" height="26" rx="4" fill="#46527e"/><rect x="60" y="90" width="12" height="10" rx="3" fill="#46527e"/></g>
+  <path d="M176 22 l5 11 12 1 -9 8 3 12 -11 -6 -11 6 3 -12 -9 -8 12 -1z" fill="none" stroke="#f2a65a" stroke-width="2" stroke-dasharray="4 4" class="blink"/>
+  <use href="#catLight" x="14" y="80" width="40" height="46"/>
+</svg>
+<h2>Сайт не отвечает</h2><p>example.com не принимает подключение: сайт недоступен или его блокирует сеть.</p><button>Обновить</button></div></figure>
+
+<figure><figcaption><b>8</b><span>Улетевший змей</span></figcaption><div class="scr">
+<svg viewBox="0 0 220 140"><use href="#stars"/>
+  <use href="#catLight" x="10" y="70" width="48" height="56"/>
+  <path d="M50 96 Q80 86 96 92" stroke="#8a93ad" stroke-width="1.5" fill="none"/>
+  <g class="drift"><path d="M162 14 L184 38 L162 66 L140 38Z" fill="#f2a65a"/><path d="M162 14 V66 M140 38 H184" stroke="#e0904a" stroke-width="2"/>
+    <path d="M162 66 Q150 84 160 96 Q170 108 156 120" stroke="#8a93ad" stroke-width="1.5" fill="none"/>
+    <path d="M154 82 l6 4 -6 4z M158 104 l6 4 -6 4z" fill="#e0904a"/>
+    <path d="M150 50 Q132 66 122 72" stroke="#8a93ad" stroke-width="1.5" fill="none"/></g>
+</svg>
+<h2>Сайт не отвечает</h2><p>example.com не принимает подключение: сайт недоступен или его блокирует сеть.</p><button>Обновить</button></div></figure>
+
+<figure><figcaption><b>9</b><span>Письмо вернулось</span></figcaption><div class="scr">
+<svg viewBox="0 0 220 140"><use href="#stars"/>
+  <rect x="64" y="84" width="8" height="56" fill="#46527e"/>
+  <path d="M40 60 Q40 40 60 40 H84 Q104 40 104 60 V88 H40Z" fill="#2b3557" stroke="#46527e" stroke-width="2"/>
+  <path d="M84 40 Q104 40 104 60 V88" fill="none" stroke="#8a93ad" stroke-width="2"/>
+  <path d="M104 72 h12 v10 h-6" stroke="#f2a65a" stroke-width="3" fill="none" stroke-linecap="round"/>
+  <g class="drift"><rect x="138" y="44" width="56" height="36" rx="4" fill="#e6e9f2"/><path d="M138 46 L166 66 L194 46" stroke="#8a93ad" stroke-width="2" fill="none"/></g>
+  <path d="M170 92 Q160 112 130 108" stroke="#f2a65a" stroke-width="3" fill="none" stroke-linecap="round"/><path d="M134 100 l-6 8 9 4" stroke="#f2a65a" stroke-width="3" fill="none" stroke-linecap="round"/>
+</svg>
+<h2>Сайт не отвечает</h2><p>example.com не принимает подключение: сайт недоступен или его блокирует сеть.</p><button>Обновить</button></div></figure>
+
+<figure><figcaption><b>10</b><span>Фонарь погас</span></figcaption><div class="scr">
+<svg viewBox="0 0 220 140"><use href="#stars"/>
+  <use href="#catLight" x="44" y="40" width="72" height="84"/>
+  <path d="M138 78 q8 -12 16 0" stroke="#46527e" stroke-width="3" fill="none"/>
+  <rect x="134" y="80" width="24" height="6" rx="2" fill="#46527e"/>
+  <rect x="136" y="86" width="20" height="30" rx="3" fill="#182038" stroke="#46527e" stroke-width="3"/>
+  <rect x="132" y="116" width="28" height="7" rx="2" fill="#46527e"/>
+  <path d="M146 76 q-6 -8 0 -14 t0 -14" stroke="#8a93ad" stroke-width="2" fill="none" class="rise"/>
+  <path d="M146 112 v-10" stroke="#26304d" stroke-width="3"/>
+</svg>
+<h2>Сайт не отвечает</h2><p>example.com не принимает подключение: сайт недоступен или его блокирует сеть.</p><button>Обновить</button></div></figure>
+
+<figure><figcaption><b>11</b><span>Порванное созвездие</span></figcaption><div class="scr">
+<svg viewBox="0 0 220 140"><use href="#stars"/>
+  <path d="M168 30 a16 16 0 1 0 14 22 a12 12 0 1 1 -14 -22z" fill="#f2a65a" opacity=".85"/>
+  <g stroke="#8a93ad" stroke-width="1.5" fill="none"><path d="M24 104 L58 70 L92 86"/><path d="M134 54 L160 100 L196 112"/></g>
+  <path d="M92 86 L106 78 M120 70 L134 54" stroke="#f2a65a" stroke-width="1.5" stroke-dasharray="3 4" class="blink"/>
+  <g fill="#e6e9f2"><circle cx="24" cy="104" r="3"/><circle cx="58" cy="70" r="4"/><circle cx="92" cy="86" r="3"/>
+    <circle cx="134" cy="54" r="4"/><circle cx="160" cy="100" r="3"/><circle cx="196" cy="112" r="3"/></g>
+</svg>
+<h2>Сайт не отвечает</h2><p>example.com не принимает подключение: сайт недоступен или его блокирует сеть.</p><button>Обновить</button></div></figure>
+
+<figure><figcaption><b>12</b><span>Ракета ждёт старта</span></figcaption><div class="scr">
+<svg viewBox="0 0 220 140"><use href="#stars"/>
+  <rect x="60" y="126" width="100" height="8" rx="3" fill="#46527e"/>
+  <path d="M110 18 Q128 40 128 80 V112 H92 V80 Q92 40 110 18Z" fill="#e6e9f2"/>
+  <circle cx="110" cy="62" r="9" fill="#182038" stroke="#f2a65a" stroke-width="3"/>
+  <path d="M92 88 L76 116 H92Z M128 88 L144 116 H128Z" fill="#f2a65a"/>
+  <g fill="#2b3557" class="drift"><circle cx="86" cy="122" r="9"/><circle cx="104" cy="124" r="11"/><circle cx="124" cy="122" r="9"/><circle cx="140" cy="124" r="7"/></g>
+  <g fill="#8a93ad"><circle cx="166" cy="64" r="3" class="blink"/><circle cx="178" cy="64" r="3" class="blink b2"/><circle cx="190" cy="64" r="3" class="blink b3"/></g>
+</svg>
+<h2>Сайт не отвечает</h2><p>example.com не принимает подключение: сайт недоступен или его блокирует сеть.</p><button>Обновить</button></div></figure>
+
+<figure><figcaption><b>13</b><span>Улитка с глобусом</span></figcaption><div class="scr">
+<svg viewBox="0 0 220 140"><use href="#stars"/>
+  <path d="M12 126 H60" stroke="#46527e" stroke-width="2" stroke-dasharray="4 6"/>
+  <path d="M56 126 Q60 110 80 112 H150 Q172 112 176 96 L182 98 Q182 126 150 126Z" fill="#2b3557"/>
+  <path d="M168 100 L162 78 M176 98 L180 76" stroke="#46527e" stroke-width="3" stroke-linecap="round"/>
+  <circle cx="162" cy="76" r="3.5" fill="#f2a65a"/><circle cx="180" cy="74" r="3.5" fill="#f2a65a"/>
+  <circle cx="110" cy="80" r="34" fill="#f2a65a" opacity=".9"/>
+  <g stroke="#e0904a" stroke-width="2" fill="none"><ellipse cx="110" cy="80" rx="14" ry="34"/><path d="M76 80 H144 M82 62 H138 M82 98 H138"/></g>
+</svg>
+<h2>Сайт не отвечает</h2><p>example.com не принимает подключение: сайт недоступен или его блокирует сеть.</p><button>Обновить</button></div></figure>
+
+<figure><figcaption><b>14</b><span>Кот-рыбак</span></figcaption><div class="scr">
+<svg viewBox="0 0 220 140"><use href="#stars"/>
+  <circle cx="176" cy="26" r="12" fill="#f2a65a" opacity=".85"/>
+  <rect x="0" y="96" width="92" height="8" fill="#46527e"/><path d="M14 104 V140 M70 104 V140" stroke="#46527e" stroke-width="5"/>
+  <use href="#catLight" x="26" y="44" width="46" height="54"/>
+  <path d="M62 72 Q120 20 160 52" stroke="#8a93ad" stroke-width="2.5" fill="none" stroke-linecap="round"/>
+  <path d="M160 52 V78" stroke="#8a93ad" stroke-width="1" class="sway"/>
+  <g stroke="#26304d" stroke-width="2" fill="none" stroke-linecap="round"><path d="M100 118 h40 M120 128 h70 M150 110 h40"/></g>
+  <ellipse cx="176" cy="122" rx="10" ry="2.5" fill="#f2a65a" opacity=".45" class="blink"/>
+</svg>
+<h2>Сайт не отвечает</h2><p>example.com не принимает подключение: сайт недоступен или его блокирует сеть.</p><button>Обновить</button></div></figure>
+
+<figure><figcaption><b>15</b><span>Телефон из банок</span></figcaption><div class="scr">
+<svg viewBox="0 0 220 140"><use href="#stars"/>
+  <g fill="#2b3557" stroke="#46527e" stroke-width="2"><path d="M20 70 h30 v40 h-30z"/><path d="M170 70 h30 v40 h-30z"/></g>
+  <g fill="#46527e"><ellipse cx="35" cy="70" rx="15" ry="5"/><ellipse cx="185" cy="70" rx="15" ry="5"/></g>
+  <path d="M50 90 Q78 104 98 92" stroke="#f2a65a" stroke-width="2" fill="none"/><path d="M170 90 Q142 104 122 92" stroke="#f2a65a" stroke-width="2" fill="none"/>
+  <path d="M98 92 q4 -6 1 -12 M122 92 q-4 -6 -1 -12" stroke="#f2a65a" stroke-width="2" fill="none" class="sway"/>
+  <g fill="#8a93ad"><circle cx="102" cy="56" r="2.5" class="blink"/><circle cx="110" cy="56" r="2.5" class="blink b2"/><circle cx="118" cy="56" r="2.5" class="blink b3"/></g>
+</svg>
+<h2>Сайт не отвечает</h2><p>example.com не принимает подключение: сайт недоступен или его блокирует сеть.</p><button>Обновить</button></div></figure>
+
+<figure><figcaption><b>16</b><span>Облако без связи</span></figcaption><div class="scr">
+<svg viewBox="0 0 220 140"><use href="#stars"/>
+  <g fill="#2b3557" class="drift"><circle cx="96" cy="40" r="22"/><circle cx="124" cy="34" r="26"/><circle cx="150" cy="44" r="18"/><rect x="76" y="40" width="92" height="22" rx="11"/></g>
+  <path d="M122 62 Q118 80 128 92" stroke="#8a93ad" stroke-width="3" fill="none" stroke-linecap="round"/>
+  <rect x="120" y="92" width="16" height="12" rx="3" fill="#f2a65a"/><path d="M124 104 v6 M132 104 v6" stroke="#e0904a" stroke-width="2.5" stroke-linecap="round"/>
+  <path d="M60 112 h76 l8 14 h-92z" fill="#46527e"/><rect x="66" y="80" width="64" height="32" rx="3" fill="#182038" stroke="#46527e" stroke-width="3"/>
+  <path d="M90 96 h16" stroke="#8a93ad" stroke-width="2" class="blink"/>
+</svg>
+<h2>Сайт не отвечает</h2><p>example.com не принимает подключение: сайт недоступен или его блокирует сеть.</p><button>Обновить</button></div></figure>
+
+</div>
+</body>
+</html>

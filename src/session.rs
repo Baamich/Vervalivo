@@ -180,6 +180,28 @@ pub fn load(dir: &Path) -> Option<Session> {
     Session::from_json(&std::fs::read_to_string(path(dir)).ok()?)
 }
 
+fn backup_path(dir: &Path) -> PathBuf {
+    dir.join("session.prev.json")
+}
+
+/// Запуск с вкладками прошлого раза: копия сессии на случай, если вкладки потом пропадут
+/// (сбой, закрыли окно с ними по ошибке). Пустой сессией копию не затираем.
+pub fn backup(dir: &Path, session: &Session) {
+    let has_tabs = session
+        .windows
+        .iter()
+        .flat_map(|w| w.tabs.iter())
+        .any(|t| !crate::pages::is_blank(&t.url));
+    if has_tabs {
+        let _ = std::fs::copy(path(dir), backup_path(dir));
+    }
+}
+
+/// Копия сессии с последнего запуска, где были вкладки.
+pub fn load_backup(dir: &Path) -> Option<Session> {
+    Session::from_json(&std::fs::read_to_string(backup_path(dir)).ok()?)
+}
+
 /// Пишем во временный файл и подменяем: при падении посреди записи старая сессия цела.
 pub fn save(dir: &Path, session: &Session) {
     let target = path(dir);

@@ -138,6 +138,15 @@
     background: var(--sky-2); border: 1px solid var(--line); border-radius: 10px; outline: none;
   }
   #tabmenu[hidden] { display: none; }
+  /* меню расширения поверх списка под пазлом: список остаётся открытым */
+  #extmenu {
+    position: absolute; width: 250px; padding: 6px 0; z-index: 21;
+    background: var(--sky-2); border: 1px solid var(--line); border-radius: 10px; outline: none;
+    box-shadow: 0 10px 28px rgba(0, 0, 0, .35);
+  }
+  #extmenu[hidden] { display: none; }
+  #extmenu .item span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  #extmenu .item.danger span { color: #e5484d; }
   #tabmenu input {
     display: block; width: calc(100% - 24px); margin: 6px 12px 8px; height: 30px; padding: 0 10px;
     border-radius: 8px; border: 1px solid var(--line); background: var(--sky); color: var(--text);
@@ -194,6 +203,13 @@
   /* загрузки */
   #dl { position: relative; }
   #dl[hidden] { display: none; }
+  /* закончилось: галочка — скачано, крестик — ошибка */
+  #dl.ok::after, #dl.bad::after {
+    position: absolute; right: 1px; bottom: 1px; width: 13px; height: 13px; border-radius: 50%;
+    display: grid; place-items: center; font: 700 9px/1 "Segoe UI", sans-serif; color: #10131c;
+  }
+  #dl.ok::after { content: "\2713"; background: #4cc38a; }
+  #dl.bad::after { content: "\2715"; background: #e5484d; color: #fff; }
   #dl.busy::before {
     content: ""; position: absolute; inset: 3px; border-radius: 50%;
     background: conic-gradient(var(--dawn) calc(var(--p) * 1turn), var(--line) 0);
@@ -219,13 +235,14 @@
     position: relative; height: 26px; display: flex; align-items: center; gap: 2px; padding: 0 8px;
     margin-top: -1px; background: var(--sky-2); border-radius: 0 0 10px 10px;
   }
-  .marks::before, .marks::after { content: ""; position: absolute; top: 0; width: 22px; height: 10px; pointer-events: none; }
-  .marks::before { left: -22px; background: radial-gradient(22px 10px at 0 100%, transparent 96%, var(--sky-2) 100%); }
-  .marks::after { right: -22px; background: radial-gradient(22px 10px at 100% 100%, transparent 96%, var(--sky-2) 100%); }
+  /* изгибы от строки адреса к язычку: шире и ниже — переход мягче */
+  .marks::before, .marks::after { content: ""; position: absolute; top: 0; width: 30px; height: 13px; pointer-events: none; }
+  .marks::before { left: -30px; background: radial-gradient(30px 13px at 0 100%, transparent 97%, var(--sky-2) 100%); }
+  .marks::after { right: -30px; background: radial-gradient(30px 13px at 100% 100%, transparent 97%, var(--sky-2) 100%); }
   #menu, #tabmenu, #findbar, #ask, #pwask, #pwpick, #bmcard, #suggest, #zoomBubble { z-index: 20; }
   body.private .marks { background: #1d1838; }
-  body.private .marks::before { background: radial-gradient(22px 10px at 0 100%, transparent 96%, #1d1838 100%); }
-  body.private .marks::after { background: radial-gradient(22px 10px at 100% 100%, transparent 96%, #1d1838 100%); }
+  body.private .marks::before { background: radial-gradient(30px 13px at 0 100%, transparent 97%, #1d1838 100%); }
+  body.private .marks::after { background: radial-gradient(30px 13px at 100% 100%, transparent 97%, #1d1838 100%); }
   .mark {
     height: 20px; max-width: 150px; flex: none; display: flex; align-items: center; gap: 6px;
     padding: 0 8px; border-radius: 6px; color: var(--text); cursor: default; font-size: 12px;
@@ -295,7 +312,7 @@
 
   /* вопрос сайта о разрешении */
   #ask {
-    position: absolute; width: 340px; padding: 14px 16px 12px;
+    position: absolute; width: 400px; padding: 14px 16px 12px;
     background: var(--sky-2); border: 1px solid var(--line); border-radius: 10px;
   }
   #ask[hidden] { display: none; }
@@ -304,6 +321,7 @@
   #askClose { position: absolute; right: 8px; top: 8px; width: 24px; height: 24px; }
   #askClose svg { width: 14px; height: 14px; }
   .askButtons { display: flex; justify-content: flex-end; gap: 8px; }
+  #askNever { margin-right: auto; color: var(--dim); }
   .askButtons button { height: 30px; padding: 0 14px; border: 1px solid var(--line); border-radius: 8px; font: 13px "Segoe UI", sans-serif; }
   #askAllow, #pwYes, #bmDone { border-color: var(--dawn); color: var(--dawn); }
   /* карточка закладки под звездой */
@@ -428,6 +446,7 @@
 <div id="zoomBubble" hidden><span id="zoomText"></span><button id="zoomReset"></button></div>
 <div id="menu" hidden></div>
 <div id="tabmenu" tabindex="-1" hidden></div>
+<div id="extmenu" tabindex="-1" hidden></div>
 <div id="pwask" hidden>
   <div id="pwWho"></div>
   <div id="pwUser"></div>
@@ -456,7 +475,7 @@
 <div id="ask" hidden>
   <div id="askWho"></div>
   <div id="askWhat"></div>
-  <div class="askButtons"><button id="askDeny"></button><button id="askAllow"></button></div>
+  <div class="askButtons"><button id="askNever"></button><button id="askDeny"></button><button id="askAllow"></button></div>
   <button id="askClose"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
 </div>
 <script>
@@ -549,6 +568,8 @@
       tmPin: "Закрепить",
       tmUnpin: "Открепить",
       tmNewGroup: "Добавить в новую группу",
+      tmToGroup: "В группу «{name}»",
+      tmGroupUnnamed: "без имени",
       tmUngroup: "Убрать из группы",
       tmDuplicate: "Дублировать",
       tmNewWindow: "Переместить в новое окно",
@@ -607,6 +628,8 @@
       askWants: "{o} просит доступ",
       askAllow: "Разрешить",
       askDeny: "Запретить",
+      askNever: "Запретить навсегда",
+      askNeverHint: "Больше не спрашивать этот сайт. Вернуть — Настройки → Конфиденциальность",
       askClose: "Не сейчас",
       perm_mic: "микрофон",
       perm_camera: "камера",
@@ -687,6 +710,8 @@
       tmPin: "Pin",
       tmUnpin: "Unpin",
       tmNewGroup: "Add to new group",
+      tmToGroup: "Add to “{name}”",
+      tmGroupUnnamed: "unnamed group",
       tmUngroup: "Remove from group",
       tmDuplicate: "Duplicate",
       tmNewWindow: "Move to new window",
@@ -745,6 +770,8 @@
       askWants: "{o} asks for access",
       askAllow: "Allow",
       askDeny: "Block",
+      askNever: "Always block",
+      askNeverHint: "Never ask on this site again. Undo in Settings → Privacy",
       askClose: "Not now",
       perm_mic: "microphone",
       perm_camera: "camera",
@@ -793,6 +820,7 @@
       + (tab.pinned ? " pinned" : "") + (group ? " grouped" : "") + (group && group.collapsed ? " collapsed" : "");
     if (group) el.style.setProperty("--g", COLORS[group.color] || COLORS.grey);
     el.dataset.id = tab.id;
+    el.dataset.group = group ? group.id : "";
     el.title = tabTitle(tab) + (tab.asleep ? "\n" + t("asleep") : "");
 
     const icon = document.createElement("div");
@@ -853,6 +881,7 @@
   function renderChip(g) {
     const el = document.createElement("div");
     el.className = "gchip" + (g.name ? "" : " empty") + (g.collapsed ? " shut" : "");
+    el.dataset.group = g.id;
     el.style.setProperty("--g", COLORS[g.color] || COLORS.grey);
     el.title = (g.name ? g.name + "\n" : "") + t("gmShow");
     if (g.name) {
@@ -893,6 +922,7 @@
   }
 
   function closeTabMenu() {
+    closeExtMenu();
     if (tabMenuEl.hidden) return;
     tabMenuEl.hidden = true;
     tabMenuEl.style.width = "";
@@ -904,6 +934,16 @@
       menuItem(t(tab.pinned ? "tmUnpin" : "tmPin"), () => send({ cmd: "tabAction", id: tab.id, action: tab.pinned ? "unpin" : "pin" })),
     ];
     if (!tab.pinned) items.push(menuItem(t("tmNewGroup"), () => send({ cmd: "tabAction", id: tab.id, action: "newGroup" })));
+    // в уже существующую группу окна
+    for (const g of state.groups || []) {
+      if (g.id === tab.group) continue;
+      const item = menuItem(t("tmToGroup").replace("{name}", g.name || t("tmGroupUnnamed")),
+        () => send({ cmd: "tabAction", id: tab.id, action: "toGroup:" + g.id }));
+      const dot = document.createElement("i");
+      dot.style.cssText = `width:8px;height:8px;border-radius:50%;flex:none;background:${COLORS[g.color] || COLORS.grey}`;
+      item.prepend(dot);
+      items.push(item);
+    }
     if (tab.group) items.push(menuItem(t("tmUngroup"), () => send({ cmd: "tabAction", id: tab.id, action: "ungroup" })));
     items.push(
       menuItem(t("tmDuplicate"), () => send({ cmd: "tabAction", id: tab.id, action: "duplicate" })),
@@ -926,7 +966,14 @@
     input.value = g.name;
     input.placeholder = t("gmName");
     input.spellcheck = false;
-    const save = () => { if (input.value.trim() !== g.name) send({ cmd: "group", group: g.id, name: input.value }); };
+    const save = () => {
+      if (input.value.trim() === g.name) return;
+      g.name = input.value.trim();
+      send({ cmd: "group", group: g.id, name: input.value });
+    };
+    // имя на ярлыке меняется сразу, пока печатают (не только когда поле теряет фокус)
+    let typing = 0;
+    input.addEventListener("input", () => { clearTimeout(typing); typing = setTimeout(save, 120); });
     input.addEventListener("keydown", (e) => {
       if (e.key === "Enter") { save(); closeTabMenu(); send({ cmd: "focusActive" }); }
       else if (e.key === "Escape") { closeTabMenu(); send({ cmd: "focusActive" }); }
@@ -958,7 +1005,7 @@
   }
 
   tabMenuEl.addEventListener("focusout", (e) => {
-    if (!tabMenuEl.contains(e.relatedTarget)) {
+    if (!tabMenuEl.contains(e.relatedTarget) && !$("extmenu").contains(e.relatedTarget)) {
       const input = tabMenuEl.querySelector("input");
       if (input) input.dispatchEvent(new Event("change"));
       closeTabMenu();
@@ -1336,6 +1383,7 @@
 
   function openDownloads() {
     if (!tabMenuEl.hidden && tabMenuEl.dataset.downloads) { closeTabMenu(); return; }
+    $("dl").classList.remove("ok", "bad");
     renderDownloads();
     const r = $("dl").hidden ? $("more").getBoundingClientRect() : $("dl").getBoundingClientRect();
     tabMenuEl.style.width = "340px";
@@ -1344,11 +1392,31 @@
     tabMenuEl.focus();
   }
 
+  // новая загрузка открывает список сама (щелчок в любом месте его закроет); закончились все —
+  // на кнопке галочка или крестик последней, пока список не открыли
+  let dlKnown = null;
+  let dlWasActive = 0;
   function showDownloads() {
     const list = state.downloads || [];
     const dl = $("dl");
     dl.classList.toggle("busy", state.dlActive > 0);
     dl.style.setProperty("--p", state.dlShare || 0);
+    const ids = list.map((d) => d.id);
+    if (dlKnown === null) {
+      dlKnown = new Set(ids);
+    } else {
+      const fresh = list.filter((d) => !dlKnown.has(d.id));
+      for (const id of ids) dlKnown.add(id);
+      const started = fresh.some((d) => d.state === "progress" || d.state === "paused");
+      if (started) dl.classList.remove("ok", "bad");
+      if (started && state.foreground && !(!tabMenuEl.hidden && tabMenuEl.dataset.downloads)) openDownloads();
+    }
+    if (dlWasActive > 0 && !state.dlActive && list.length) {
+      const last = list.reduce((a, b) => (b.id > a.id ? b : a));
+      dl.classList.toggle("ok", last.state === "done");
+      dl.classList.toggle("bad", last.state === "failed");
+    }
+    dlWasActive = state.dlActive || 0;
     // открытый список обновляем на месте
     if (!tabMenuEl.hidden && tabMenuEl.dataset.downloads) {
       const keep = tabMenuEl.scrollTop;
@@ -1381,21 +1449,36 @@
     // номер — среди всех вкладок окна (и свёрнутых в группу), без перетаскиваемой
     const all = [...tabsEl.querySelectorAll(".tab")].filter((c) => c !== el);
     drag.index = before ? all.indexOf(before) : all.length;
+    // под мышью вкладка группы или её ярлык — вкладка встанет в эту группу, даже если в группе
+    // одна вкладка; под мышью вкладка без группы — вне групп; иначе решают соседи
+    const hit = document.elementFromPoint(e.clientX, e.clientY)?.closest(".tab, .gchip");
+    drag.group = undefined;
+    if (hit && hit !== el && !hit.classList.contains("pinned")) {
+      drag.group = Number(hit.dataset.group) || 0;
+      if (hit.classList.contains("gchip")) {
+        const inGroup = all.filter((c) => c.dataset.group === hit.dataset.group);
+        if (inGroup.length) drag.index = all.indexOf(inGroup[inGroup.length - 1]) + 1;
+      }
+    }
     let drop = $("tabDrop");
     if (!drop) { drop = Object.assign(document.createElement("div"), { id: "tabDrop" }); tabsEl.append(drop); }
     const box = tabsEl.getBoundingClientRect();
     const ref = before || others[others.length - 1];
     const x = !ref ? 0 : before ? ref.getBoundingClientRect().left - 2 : ref.getBoundingClientRect().right + 2;
     drop.style.left = (x - box.left - 1.5 + tabsEl.scrollLeft) + "px";
+    // черта цвета группы, в которую встанет вкладка
+    const color = drag.group && hit ? getComputedStyle(hit).getPropertyValue("--g").trim() : "";
+    drop.style.background = color;
+    drop.style.boxShadow = color ? `0 0 8px ${color}` : "";
   });
   window.addEventListener("pointerup", (e) => {
     if (!drag) return;
-    const { id, el, moved, out, index } = drag;
+    const { id, el, moved, out, index, group } = drag;
     drag = null;
     el.classList.remove("dragging", "out");
     $("tabDrop")?.remove();
     if (moved && out) send({ cmd: "detach", id, x: e.screenX, y: e.screenY });
-    else if (moved && index !== undefined) send({ cmd: "move", id, index });
+    else if (moved && index !== undefined) send({ cmd: "move", id, index, group });
     if (!out) send({ cmd: "focusActive" });
     show();
   });
@@ -1478,7 +1561,7 @@
     if (!suggestEl.hidden) return;
     const top = document.querySelector(".bar").getBoundingClientRect().bottom;
     const base = marksEl.hidden ? top : marksEl.getBoundingClientRect().bottom;
-    const els = [menuEl, findEl, askEl, tabMenuEl, pwAskEl, pwPickEl, bmEl, $("zoomBubble")].filter((e) => !e.hidden);
+    const els = [menuEl, findEl, askEl, tabMenuEl, $("extmenu"), pwAskEl, pwPickEl, bmEl, $("zoomBubble")].filter((e) => !e.hidden);
     if (!els.length) { send({ cmd: "panelExtra", px: 0 }); return; }
     let bottom = 0;
     const rects = els.map((e) => {
@@ -1508,6 +1591,8 @@
     $("askWhat").textContent = a.kinds.map((k) => t("perm_" + k)).join(", ");
     $("askAllow").textContent = t("askAllow");
     $("askDeny").textContent = t("askDeny");
+    $("askNever").textContent = t("askNever");
+    $("askNever").title = t("askNeverHint");
     $("askClose").title = t("askClose");
     askEl.hidden = false;
     askEl.style.left = Math.max(8, address.getBoundingClientRect().left) + "px";
@@ -1516,6 +1601,7 @@
   }
   $("askAllow").onclick = () => send({ cmd: "permission", allow: true });
   $("askDeny").onclick = () => send({ cmd: "permission", allow: false });
+  $("askNever").onclick = () => send({ cmd: "permission", allow: false, forever: true });
   $("askClose").onclick = () => send({ cmd: "permission", dismiss: true });
 
   // ---------- поиск по странице ----------
@@ -1594,6 +1680,28 @@
   }
 
   // меню расширения: настройки, магазин, закрепить, отключить, удалить (второе нажатие — подтверждение)
+  // своё всплывающее меню, не то же, что список под пазлом: список при нём остаётся открытым,
+  // закрываются оба щелчком мимо них или выбором пункта
+  const extMenuEl = $("extmenu");
+  // через $(): closeTabMenu зовёт это и до того, как const выше успел появиться
+  function closeExtMenu() {
+    const el = $("extmenu");
+    if (el.hidden) return;
+    el.hidden = true;
+    overlays();
+  }
+  extMenuEl.addEventListener("focusout", (e) => {
+    if (extMenuEl.contains(e.relatedTarget)) return;
+    closeExtMenu();
+    if (!tabMenuEl.contains(e.relatedTarget)) closeTabMenu();
+  });
+  extMenuEl.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape") return;
+    closeExtMenu();
+    if (!tabMenuEl.hidden) tabMenuEl.focus();
+  });
+  extMenuEl.addEventListener("contextmenu", (e) => e.preventDefault());
+
   function openExtMenu(x, left, top) {
     const items = [];
     if (x.options) items.push(menuItem(t("extOptions"), () => send({ cmd: "extOptions", id: x.id })));
@@ -1615,11 +1723,13 @@
       send({ cmd: "extRemove", id: x.id });
     });
     items.push(del);
-    tabMenuEl.replaceChildren(...items);
-    tabMenuEl.style.width = "260px";
-    delete tabMenuEl.dataset.exts;
-    placeTabMenu(left, top);
-    tabMenuEl.focus();
+    extMenuEl.replaceChildren(...items);
+    extMenuEl.hidden = false;
+    const w = extMenuEl.offsetWidth, h = extMenuEl.offsetHeight;
+    extMenuEl.style.left = Math.max(4, Math.min(left, innerWidth - w - 4)) + "px";
+    extMenuEl.style.top = Math.max(4, Math.min(top, innerHeight - h - 4)) + "px";
+    overlays();
+    extMenuEl.focus();
   }
 
   // на панели: закреплённые, потом два последних из открытых; остальные — в списке под пазлом
@@ -1824,12 +1934,15 @@
   }
 
   let allMarks = [];
-  // язычок закладок — под строкой адреса; по бокам — фон панели, страницу он не закрывает
+  // язычок закладок: левый изгиб начинается у левого края строки адреса, справа — такой же
+  // отступ от края окна (строка адреса там короче — язычок уходит под кнопки), симметрично
+  const MARKS_CURVE = 30;
   function alignMarks() {
     const a = $("address").getBoundingClientRect();
+    const inset = Math.max(0, Math.round(a.left) - RAIL_W) + MARKS_CURVE;
     marksEl.style.paddingLeft = "8px";
-    marksEl.style.marginLeft = (Math.round(a.left) - RAIL_W) + "px";
-    marksEl.style.marginRight = (innerWidth - Math.round(a.right)) + "px";
+    marksEl.style.marginLeft = inset + "px";
+    marksEl.style.marginRight = inset + "px";
   }
   window.addEventListener("resize", alignMarks);
 

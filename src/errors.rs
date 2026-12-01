@@ -58,17 +58,32 @@ pub fn script(status: COREWEBVIEW2_WEB_ERROR_STATUS, url: &str, ru: bool) -> Str
 }
 
 /// Сама страница: только текст через textContent, ничего из адреса не попадает в разметку.
+/// Рисунок — «тарелка без сигнала» (выбран 2026-12-01 из 16 в `docs/error-screen.html`):
+/// дуги мерцают одной прозрачностью, без нагрузки на процессор.
 const PAGE: &str = r#"(d) => {
+  const DISH = "<svg viewBox='0 0 220 140' aria-hidden='true'>" +
+    "<g fill='#e6e9f2'><circle cx='14' cy='16' r='1' class='b'/><circle cx='196' cy='12' r='1.2' class='b b2'/>" +
+    "<circle cx='60' cy='8' r='.9' class='b b3'/><circle cx='168' cy='40' r='.8' class='b'/></g>" +
+    "<path d='M60 128 L84 92 L108 128' stroke='#46527e' stroke-width='5' fill='none' stroke-linecap='round'/>" +
+    "<path d='M46 60 A46 46 0 0 0 112 112 Z' fill='#2b3557' stroke='#46527e' stroke-width='2'/>" +
+    "<path d='M79 86 L108 58' stroke='#8a93ad' stroke-width='3'/><circle cx='110' cy='56' r='5' fill='#f2a65a'/>" +
+    "<g fill='none' stroke='#8a93ad' stroke-width='3' stroke-linecap='round'>" +
+    "<path d='M124 46 A18 18 0 0 1 124 70' class='b'/><path d='M136 36 A32 32 0 0 1 136 80' class='b b2' opacity='.6'/>" +
+    "<path d='M148 26 A46 46 0 0 1 148 90' class='b b3' opacity='.3'/></g>" +
+    "<path d='M176 40 l14 14 M190 40 l-14 14' stroke='#f2a65a' stroke-width='3' stroke-linecap='round'/></svg>";
   document.open();
   document.write("<!doctype html><html><head><meta charset='utf-8'><title></title><style>" +
     "html,body{margin:0;height:100%;background:#0e1322;color:#e6e9f2;font:15px 'Segoe UI',sans-serif}" +
-    "main{max-width:560px;margin:0 auto;padding:18vh 24px 0}" +
+    "main{max-width:560px;margin:0 auto;padding:14vh 24px 0;text-align:center}" +
+    "svg{width:220px;height:140px;margin:0 auto 22px;display:block;overflow:visible}" +
+    ".b{animation:b 2.4s ease-in-out infinite}.b2{animation-delay:.8s}.b3{animation-delay:1.6s}" +
+    "@keyframes b{0%,100%{opacity:.15}50%{opacity:1}}" +
     "h1{font:600 26px Bahnschrift,'Segoe UI',sans-serif;margin:0 0 12px}" +
     "p{color:#8a93ad;line-height:1.5;margin:0 0 8px}" +
     ".url{font:13px Consolas,monospace;color:#8a93ad;overflow-wrap:anywhere;margin:16px 0 24px}" +
     "button{height:36px;padding:0 18px;border-radius:8px;border:1px solid #f2a65a;background:transparent;color:#f2a65a;font:inherit;cursor:pointer}" +
     "button:hover{background:#222b47}.code{color:#26304d;font-size:12px;margin-top:40px}" +
-    "</style></head><body><main><h1></h1><p class='text'></p><div class='url'></div><button></button><div class='code'></div></main></body></html>");
+    "</style></head><body><main>" + DISH + "<h1></h1><p class='text'></p><div class='url'></div><button></button><div class='code'></div></main></body></html>");
   document.close();
   document.documentElement.lang = d.lang;
   document.title = d.title;

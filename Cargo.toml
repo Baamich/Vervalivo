@@ -1,6 +1,6 @@
 [package]
 name = "vervalivo"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 license = "MIT"
 # два exe: браузер и установщик (`src/bin/vervalivo-setup.rs`); `cargo run` — браузер
@@ -26,7 +26,10 @@ features = [
     "Win32_Globalization",
     "Win32_Graphics_Dwm",
     "Win32_Graphics_Gdi",
+    "Win32_Media_Audio",
     "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_DataExchange",
     "Win32_System_Threading",
     "Win32_Security",

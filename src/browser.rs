@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::{
     take_pwstr, AcceleratorKeyPressedEventHandler,
-    AddScriptToExecuteOnDocumentCreatedCompletedHandler,
+    AddScriptToExecuteOnDocumentCreatedCompletedHandler, BrowserProcessExitedEventHandler,
     CallDevToolsProtocolMethodCompletedHandler, ClearBrowsingDataCompletedHandler,
     ContainsFullScreenElementChangedEventHandler, ContextMenuRequestedEventHandler,
     CreateCoreWebView2ControllerCompletedHandler, CreateCoreWebView2EnvironmentCompletedHandler,
@@ -100,6 +100,10 @@ pub const SIDE_TIMER: usize = 4;
 pub const ADOPT_TIMER: usize = 2;
 /// Повторить проверку перекрытого окна (`cover.rs`) после смены активного окна.
 pub const COVER_TIMER: usize = 7;
+/// Проверка повисшей первой загрузки новой страницы.
+pub const STUCK_TIMER: usize = 8;
+/// Через сколько смотреть, не повисла ли первая загрузка.
+const STUCK_AFTER: Duration = Duration::from_secs(12);
 
 /// Окно во весь экран по F11: Esc его выключает (страницам Esc в остальное время не трогаем).
 static KEY_FULLSCREEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -227,6 +231,10 @@ pub enum Event {
     Installed(Installed),
     /// Расширение открыло своё окно (цель протокола отладки без хозяина-WebView2): забрать вкладкой.
     TargetCreated(String),
+    /// Пора проверить новые страницы: не повисла ли первая загрузка.
+    StuckCheck,
+    /// У цели появился адрес (`Target.targetInfoChanged`).
+    TargetUrl(String),
     Adopt,
     /// Ответ `Target.getTargets`.
     Targets(String),
@@ -386,6 +394,12 @@ pub struct Browser {
     extension_targets: std::collections::HashSet<String>,
     /// Сколько раз уже ждали, пока у чужого окна появится адрес.
     adopt_tries: u32,
+    /// Новые страницы на проверку «не повисла ли первая загрузка»: вкладка и когда смотреть.
+    stuck: Vec<(u32, Instant)>,
+    /// Сайты, которым уже дали играть со звуком сразу (`permissions::allow_autoplay`).
+    autoplay: std::collections::HashSet<String>,
+    /// Ctrl+Shift+T уже вернул прошлую сессию в этот запуск.
+    restored_previous: bool,
     popup: Option<Popup>,
     /// Какое окно кнопки только что закрылось: повторный щелчок по кнопке его не открывает снова.
     popup_closed: Option<(String, Instant)>,
@@ -644,6 +658,10 @@ impl Browser {
         unsafe {
             remember_target(&chrome_view, &queue);
             watch_targets(&chrome_view, &queue);
+            let mut pid = 0u32;
+            if chrome_view.BrowserProcessId(&mut pid).is_ok() {
+                crate::extwin::watch(pid);
+            }
         }
         let (client, dpi) = client_and_dpi(window);
         let downloads = crate::downloads::Downloads::load(&session_dir);
@@ -678,6 +696,9 @@ impl Browser {
             own_targets: std::collections::HashSet::new(),
             extension_targets: std::collections::HashSet::new(),
             adopt_tries: 0,
+            stuck: Vec::new(),
+            autoplay: std::collections::HashSet::new(),
+            restored_previous: false,
             popup: None,
             popup_closed: None,
             menu_words: Rc::default(),
@@ -1010,6 +1031,45 @@ impl Browser {
         self.panel_dirty = true;
     }
 
+    /// Ctrl+Shift+T, когда закрытых вкладок нет, а в окне пусто (вкладки пропали после сбоя):
+    /// вернуть сессию последнего запуска с вкладками — окна, пространства, группы; пустые
+    /// вкладки, из которых позвали, закрыть. Один раз за запуск.
+    fn restore_previous(&mut self) {
+        if self.private || self.restored_previous {
+            return;
+        }
+        let blank: Vec<u32> = self
+            .tabs
+            .iter()
+            .filter(|t| pages::is_blank(&t.url) || pages::is_internal(&t.url))
+            .map(|t| t.id)
+            .collect();
+        let empty = blank.len() == self.tabs.len() && self.stash.is_empty();
+        if !empty {
+            return;
+        }
+        let Some(saved) = session::load_backup(&self.session_dir) else {
+            return;
+        };
+        self.restored_previous = true;
+        let mut windows = saved.windows.into_iter();
+        if let Some(first) = windows.next() {
+            self.restore_tabs(first);
+        }
+        for id in blank {
+            self.close_tab(id);
+        }
+        let here = self.window;
+        for saved in windows {
+            if self.add_window(saved.window) {
+                self.restore_tabs(saved);
+            }
+        }
+        self.focus_window(here);
+        self.session_dirty = true;
+        self.panel_dirty = true;
+    }
+
     /// Крестик окна. Последнее окно — выход, вкладки остаются в сессии.
     fn close_window(&mut self, window: HWND) {
         if !self.focus_window(window) {
@@ -1024,8 +1084,8 @@ impl Browser {
             self.close_contents();
             unsafe {
                 let _ = DestroyWindow(window);
-                PostQuitMessage(0);
             }
+            self.quit_after_browser();
             return;
         }
         for tab in self.tabs.iter().filter(|_| !self.private) {
@@ -1739,9 +1799,17 @@ impl Browser {
                     self.extension_targets.clear();
                 }
                 self.extension_targets.insert(id);
+                // адрес бывает сразу — забрать сейчас; нет — по смене адреса или через полсекунды
+                self.adopt_request();
                 let _ = SetTimer(Some(self.host), ADOPT_TIMER, 500, None);
             },
+            Event::TargetUrl(id) => {
+                if self.extension_targets.contains(&id) {
+                    self.adopt_request();
+                }
+            }
             Event::Adopt => self.adopt_request(),
+            Event::StuckCheck => self.check_stuck(),
             Event::Targets(json) => self.adopt(&json),
             Event::FindChanged(id) => {
                 if id == self.active {
@@ -2061,7 +2129,20 @@ impl Browser {
             })()
         };
         match result {
-            Ok(page) => tab.page = Some(page),
+            Ok(page) => {
+                tab.page = Some(page);
+                if self.stuck.len() < 64 {
+                    self.stuck.push((id, Instant::now() + STUCK_AFTER));
+                    unsafe {
+                        let _ = SetTimer(
+                            Some(self.host),
+                            STUCK_TIMER,
+                            STUCK_AFTER.as_millis() as u32,
+                            None,
+                        );
+                    }
+                }
+            }
             Err(e) => eprintln!("[vervalivo] вкладка {id}: {e}"),
         }
         self.layout();
@@ -2210,7 +2291,18 @@ impl Browser {
             .into_iter()
             .partition(|a| a.tab == tab && a.origin == origin);
         self.asks = keep;
+        let view = self
+            .tabs
+            .iter()
+            .find(|t| t.id == tab)
+            .and_then(|t| t.page.as_ref())
+            .map(|p| p.view.clone());
         for ask in now {
+            if !allow && remember {
+                if let Some(view) = &view {
+                    unsafe { crate::permissions::block(view, &ask.origin, ask.kind) };
+                }
+            }
             ask.answer(allow, remember);
         }
         self.panel_dirty = true;
@@ -2261,7 +2353,9 @@ impl Browser {
         self.panel_dirty = true;
     }
 
-    fn move_tab(&mut self, id: u32, to: usize) {
+    /// `group`: `Some(Some(g))` — бросили на вкладку или ярлык группы `g` (в неё, даже если в
+    /// группе одна вкладка), `Some(None)` — на вкладку без группы, `None` — решаем по соседям.
+    fn move_tab(&mut self, id: u32, to: usize, group: Option<Option<u32>>) {
         let Some(from) = self.index(id) else { return };
         let tab = self.tabs.remove(from);
         let to = to.min(self.tabs.len());
@@ -2269,10 +2363,13 @@ impl Browser {
         // группа — по соседям: между двумя вкладками группы — в неё, ушла от своих — из неё
         let left = to.checked_sub(1).and_then(|i| self.tabs[i].group);
         let right = self.tabs.get(to + 1).and_then(|t| t.group);
+        let known = |g: u32| self.groups.iter().any(|x| x.id == g);
+        let wanted = group.map(|g| g.filter(|g| known(*g)));
         let tab = &mut self.tabs[to];
         if !tab.pinned {
-            tab.group = match (left, right) {
-                (Some(l), Some(r)) if l == r => Some(l),
+            tab.group = match (wanted, left, right) {
+                (Some(g), _, _) => g,
+                (None, Some(l), Some(r)) if l == r => Some(l),
                 _ if tab.group.is_some() && (left == tab.group || right == tab.group) => tab.group,
                 _ => None,
             };
@@ -2361,6 +2458,26 @@ impl Browser {
     /// Пункт меню вкладки (правый щелчок по ней).
     fn tab_action(&mut self, id: u32, action: &str) {
         let Some(index) = self.index(id) else { return };
+        // «В группу …»: в конец существующей группы
+        if let Some(g) = action
+            .strip_prefix("toGroup:")
+            .and_then(|g| g.parse::<u32>().ok())
+            .filter(|g| self.groups.iter().any(|x| x.id == *g))
+        {
+            let mut tab = self.tabs.remove(index);
+            tab.pinned = false;
+            tab.group = Some(g);
+            let end = self
+                .tabs
+                .iter()
+                .rposition(|t| t.group == Some(g))
+                .map_or(self.tabs.len(), |i| i + 1);
+            self.tabs.insert(end, tab);
+            self.normalize();
+            self.panel_dirty = true;
+            self.session_dirty = true;
+            return;
+        }
         match action {
             "pin" | "unpin" => {
                 let tab = &mut self.tabs[index];
@@ -2506,6 +2623,7 @@ impl Browser {
     }
 
     fn refresh(&mut self, id: u32) {
+        let mut sound_started = false;
         let mut learned = None;
         let mut tile_learned: Option<String> = None;
         // поля по отдельности: вкладка меняется, история читается
@@ -2541,12 +2659,29 @@ impl Browser {
                     let (mut audio, mut muted) = (BOOL(0), BOOL(0));
                     let _ = v8.IsDocumentPlayingAudio(&mut audio);
                     let _ = v8.IsMuted(&mut muted);
+                    sound_started = audio.as_bool() && !tab.audio;
                     tab.audio = audio.as_bool();
                     tab.muted = muted.as_bool();
+                }
+                // сайт играл со звуком в открытой вкладке — дальше ему можно звучать сразу:
+                // иначе Twitch после перезапуска начинает без звука (правило автозапуска
+                // Chromium, а меру вовлечённости, как у Chrome, WebView2 не ведёт)
+                if tab.audio && !tab.muted && id == self.active && !self.private {
+                    let origin = crate::permissions::origin(&tab.url);
+                    if origin.starts_with("http") && self.autoplay.insert(origin.clone()) {
+                        crate::permissions::allow_autoplay(&page.view, &origin);
+                    }
                 }
             }
         }
         self.panel_dirty = true;
+        if sound_started {
+            // звук идёт — сессия в микшере уже есть: подписать её «Vervalivo», а не «WebView2»
+            let mut pid = 0u32;
+            if unsafe { self.chrome_view.BrowserProcessId(&mut pid) }.is_ok() {
+                crate::mixer::name_sessions(pid);
+            }
+        }
         if let Some((url, icon)) = learned {
             self.learn_icon(&url, &icon);
         }
@@ -2769,6 +2904,8 @@ impl Browser {
             "downloads": self.downloads.to_value(),
             "dlActive": self.downloads.progress().0,
             "dlShare": self.downloads.progress().1,
+            // окно, где работают сейчас: только в нём новая загрузка сама открывает список
+            "foreground": self.window == self.last_active,
             "pwOffer": self.pw_offer.as_ref().filter(|o| o.0 == self.active).map(|o| {
                 serde_json::json!({ "origin": o.1, "username": o.2 })
             }),
@@ -3020,7 +3157,9 @@ impl Browser {
             }
             Some("move") => {
                 if let (Some(id), Some(to)) = (id, msg["index"].as_u64()) {
-                    self.move_tab(id, to as usize);
+                    // куда бросили: на вкладку группы — в неё (0 — на вкладку без группы)
+                    let group = msg["group"].as_u64().map(|g| (g > 0).then_some(g as u32));
+                    self.move_tab(id, to as usize, group);
                 }
             }
             Some("mute") => {
@@ -3083,12 +3222,11 @@ impl Browser {
                 }
             }
             Some("permission") => {
-                // крестик — отказ на этот раз, без запоминания
-                let dismiss = msg["dismiss"].as_bool().unwrap_or(false);
-                self.answer_asks(
-                    !dismiss && msg["allow"].as_bool().unwrap_or(false),
-                    !dismiss,
-                );
+                // «Разрешить» запоминается; «Запретить» и крестик — отказ на этот раз;
+                // «Запретить навсегда» — запрет сайту в профиль, больше не спросит
+                let allow = msg["allow"].as_bool().unwrap_or(false);
+                let forever = msg["forever"].as_bool().unwrap_or(false);
+                self.answer_asks(allow, allow || forever);
             }
             Some("bookmarkMove") => {
                 if let (Some(url), Some(to)) = (msg["url"].as_str(), msg["index"].as_u64()) {
@@ -3596,8 +3734,76 @@ impl Browser {
             let _ = cmd.spawn();
         }
         self.restarting = true;
+        self.close_contents();
+        self.quit_after_browser();
+    }
+
+    /// Выйти, когда процесс браузера WebView2 действительно закрылся (не дольше 4 с). Пока он
+    /// жив, следующий запуск с той же папкой подключится к нему, умирающему, и его вкладки
+    /// повиснут без загрузки (так было после перезапуска 01.12). Мьютекс одного экземпляра
+    /// держим до выхода: следующий запуск ждёт его, а окон, куда отдать адреса, уже нет.
+    fn quit_after_browser(&self) {
         unsafe {
-            PostQuitMessage(0);
+            let _ = DestroyWindow(self.host);
+            let mut token = 0i64;
+            let waiting = self
+                .env
+                .cast::<ICoreWebView2Environment5>()
+                .and_then(|env| {
+                    env.add_BrowserProcessExited(
+                        &BrowserProcessExitedEventHandler::create(Box::new(|_, _| {
+                            PostQuitMessage(0);
+                            Ok(())
+                        })),
+                        &mut token,
+                    )
+                })
+                .is_ok();
+            if waiting {
+                SetTimer(None, 0, 4000, Some(quit_now));
+            } else {
+                PostQuitMessage(0);
+            }
+        }
+    }
+
+    /// Первая загрузка новой страницы висит (сайт так и не ответил, заголовка нет): обновить
+    /// один раз, как сделал бы человек. Так висели вкладки после перезапуска 01.12 (вероятно,
+    /// расширение-прокси ещё не поднялось) — обновление руками помогало.
+    fn check_stuck(&mut self) {
+        let now = Instant::now();
+        let (due, later): (Vec<_>, Vec<_>) = std::mem::take(&mut self.stuck)
+            .into_iter()
+            .partition(|(_, at)| *at <= now);
+        self.stuck = later;
+        for (id, _) in due {
+            let Some(tab) = self.tab(id) else { continue };
+            let Some(page) = tab.page.as_ref().filter(|_| tab.loading) else {
+                continue;
+            };
+            unsafe {
+                // пока первая загрузка не дошла, источник ещё about:blank — берём адрес вкладки
+                let url = tab.url.clone();
+                let mut title = PWSTR::null();
+                let title = if page.view.DocumentTitle(&mut title).is_ok() {
+                    take_pwstr(title)
+                } else {
+                    String::new()
+                };
+                let blank =
+                    title.is_empty() || title == "about:blank" || url.contains(title.as_str());
+                if blank && url.starts_with("http") {
+                    eprintln!("[vervalivo] вкладка {id} не загрузилась за 12 с — открываю заново");
+                    // Reload повторил бы about:blank: первая загрузка ещё не закрепилась
+                    let _ = page.view.Navigate(&HSTRING::from(url.as_str()));
+                }
+            }
+        }
+        if let Some(next) = self.stuck.iter().map(|(_, at)| *at).min() {
+            let wait = next.saturating_duration_since(now).as_millis().max(100) as u32;
+            unsafe {
+                let _ = SetTimer(Some(self.host), STUCK_TIMER, wait, None);
+            }
         }
     }
 
@@ -5118,6 +5324,8 @@ impl Browser {
             Action::ReopenTab => {
                 if let Some(url) = self.closed.pop() {
                     self.open_tab(Some(url), true, None, Some(index));
+                } else {
+                    self.restore_previous();
                 }
             }
             Action::RecentTab | Action::RecentTabBack if count > 1 => {
@@ -5150,7 +5358,10 @@ impl Browser {
                 self.key_fullscreen = !self.key_fullscreen;
                 self.apply_fullscreen();
             }
-            Action::DevTools => self.with_view(|v| unsafe { v.OpenDevToolsWindow() }),
+            Action::DevTools => {
+                crate::extwin::devtools_opening();
+                self.with_view(|v| unsafe { v.OpenDevToolsWindow() })
+            }
             Action::Translator => self.side_translate(None),
             Action::ExitFullscreen => {
                 if self.key_fullscreen {
@@ -5289,9 +5500,17 @@ impl Browser {
         let on = self.page_fullscreen || self.key_fullscreen;
         KEY_FULLSCREEN.store(self.key_fullscreen, std::sync::atomic::Ordering::Relaxed);
         self.menu_words.borrow_mut().fullscreen = on;
-        crate::window::set_fullscreen(self.window, on);
+        // во весь экран: сначала убрать панель и отдать странице всё окно, потом растянуть окно —
+        // без кадра с растянутой панелью; обратно — наоборот
         unsafe {
-            let _ = self.chrome.SetIsVisible(!on);
+            if on {
+                let _ = self.chrome.SetIsVisible(false);
+                self.layout();
+            }
+            crate::window::set_fullscreen(self.window, on);
+            if !on {
+                let _ = self.chrome.SetIsVisible(true);
+            }
         }
         self.layout();
     }
@@ -5774,6 +5993,23 @@ fn extension_window(json: &str) -> Option<String> {
         .flatten()
 }
 
+unsafe extern "system" fn quit_now(_: HWND, _: u32, _: usize, _: u32) {
+    PostQuitMessage(0);
+}
+
+/// Страница, у которой уже есть адрес, который можно открыть вкладкой. Возвращает номер цели.
+fn target_with_url(json: &str) -> Option<String> {
+    let v: serde_json::Value = serde_json::from_str(json).ok()?;
+    let info = &v["targetInfo"];
+    let url = info["url"].as_str()?.to_ascii_lowercase();
+    let usable = url.starts_with("https://")
+        || url.starts_with("http://")
+        || url.starts_with("chrome-extension://");
+    (info["type"] == "page" && usable)
+        .then(|| info["targetId"].as_str().map(str::to_string))
+        .flatten()
+}
+
 /// Слушать появление новых целей: так видно окна, которые открыли расширения.
 unsafe fn watch_targets(view: &ICoreWebView2, queue: &Rc<Queue>) {
     let Ok(receiver) =
@@ -5795,6 +6031,25 @@ unsafe fn watch_targets(view: &ICoreWebView2, queue: &Rc<Queue>) {
         })),
         &mut token,
     );
+    // окно расширения получило адрес — забрать вкладкой сразу, не ждать таймера
+    if let Ok(receiver) =
+        view.GetDevToolsProtocolEventReceiver(&HSTRING::from("Target.targetInfoChanged"))
+    {
+        let q = queue.clone();
+        let mut token = 0i64;
+        let _ = receiver.add_DevToolsProtocolEventReceived(
+            &DevToolsProtocolEventReceivedEventHandler::create(Box::new(move |_, args| {
+                let Some(args) = args else { return Ok(()) };
+                let mut raw = PWSTR::null();
+                args.ParameterObjectAsJson(&mut raw)?;
+                if let Some(id) = target_with_url(&take_pwstr(raw)) {
+                    q.push(Event::TargetUrl(id));
+                }
+                Ok(())
+            })),
+            &mut token,
+        );
+    }
     let _ = view.CallDevToolsProtocolMethod(
         &HSTRING::from("Target.setDiscoverTargets"),
         &HSTRING::from(r#"{"discover":true}"#),
