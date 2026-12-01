@@ -120,8 +120,6 @@
   /* закреплённые и группы */
   .tab.pinned { flex: 0 0 40px; min-width: 40px; padding: 0; justify-content: center; }
   .tab.pinned .title, .tab.pinned .close { display: none; }
-  .tab.grouped { box-shadow: inset 0 -2px 0 var(--g); }
-  .tab.grouped.active { box-shadow: inset 0 -2px var(--dawn); }
   .tab.collapsed { display: none; }
   .gchip {
     flex: none; height: 22px; max-width: 140px; margin: 0 2px 5px; padding: 0 8px;
@@ -878,6 +876,7 @@
   // ---------- группы и меню вкладки ----------
   const tabMenuEl = $("tabmenu");
 
+  let groupMenuClosed = { id: 0, at: 0 };
   function renderChip(g) {
     const el = document.createElement("div");
     el.className = "gchip" + (g.name ? "" : " empty") + (g.collapsed ? " shut" : "");
@@ -891,7 +890,12 @@
     }
     el.addEventListener("pointerdown", (e) => { if (e.button === 0) e.preventDefault(); });
     el.addEventListener("click", () => send({ cmd: "group", group: g.id, action: "toggle" }));
-    el.addEventListener("contextmenu", (e) => { e.preventDefault(); openGroupMenu(g, e.clientX, e.clientY); });
+    el.addEventListener("contextmenu", (e) => {
+      e.preventDefault();
+      // правая кнопка сначала уводит фокус — меню этой группы уже закрылось: не открываем снова
+      if (groupMenuClosed.id === g.id && performance.now() - groupMenuClosed.at < 400) return;
+      openGroupMenu(g, e.clientX, e.clientY);
+    });
     return el;
   }
 
@@ -913,6 +917,7 @@
     delete tabMenuEl.dataset.folder;
     delete tabMenuEl.dataset.downloads;
     delete tabMenuEl.dataset.exts;
+    delete tabMenuEl.dataset.group;
     tabMenuEl.hidden = false;
     const w = tabMenuEl.offsetWidth;
     tabMenuEl.style.left = Math.max(4, Math.min(x, innerWidth - w - 4)) + "px";
@@ -1000,12 +1005,14 @@
       menuItem(t("gmClose"), () => send({ cmd: "group", group: g.id, action: "close" })),
     );
     placeTabMenu(x, y);
+    tabMenuEl.dataset.group = g.id;
     input.focus();
     input.select();
   }
 
   tabMenuEl.addEventListener("focusout", (e) => {
     if (!tabMenuEl.contains(e.relatedTarget) && !$("extmenu").contains(e.relatedTarget)) {
+      if (tabMenuEl.dataset.group) groupMenuClosed = { id: Number(tabMenuEl.dataset.group), at: performance.now() };
       const input = tabMenuEl.querySelector("input");
       if (input) input.dispatchEvent(new Event("change"));
       closeTabMenu();
@@ -1409,7 +1416,10 @@
       for (const id of ids) dlKnown.add(id);
       const started = fresh.some((d) => d.state === "progress" || d.state === "paused");
       if (started) dl.classList.remove("ok", "bad");
-      if (started && state.foreground && !(!tabMenuEl.hidden && tabMenuEl.dataset.downloads)) openDownloads();
+      if (started && state.foreground && !(!tabMenuEl.hidden && tabMenuEl.dataset.downloads)) {
+        send({ cmd: "focusPanel" });
+        openDownloads();
+      }
     }
     if (dlWasActive > 0 && !state.dlActive && list.length) {
       const last = list.reduce((a, b) => (b.id > a.id ? b : a));

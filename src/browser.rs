@@ -102,8 +102,10 @@ pub const ADOPT_TIMER: usize = 2;
 pub const COVER_TIMER: usize = 7;
 /// Проверка повисшей первой загрузки новой страницы.
 pub const STUCK_TIMER: usize = 8;
-/// Через сколько смотреть, не повисла ли первая загрузка.
+/// Через сколько смотреть, не повисла ли первая загрузка (сайт так и не ответил).
 const STUCK_AFTER: Duration = Duration::from_secs(12);
+/// Через сколько смотреть, началась ли она вообще.
+const UNSTARTED_AFTER: Duration = Duration::from_secs(3);
 
 /// Окно во весь экран по F11: Esc его выключает (страницам Esc в остальное время не трогаем).
 static KEY_FULLSCREEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -310,6 +312,9 @@ impl Queue {
 struct Page {
     controller: ICoreWebView2Controller,
     view: ICoreWebView2,
+    /// Первый переход страницы уже отдан (из ответа на скрипт паролей или проверкой
+    /// `check_stuck`, если ответ так и не пришёл).
+    navigated: Rc<Cell<bool>>,
 }
 
 struct Tab {
@@ -2107,9 +2112,13 @@ impl Browser {
                     remember_target(&view, &queue);
                 }
                 let mut url = url;
+                // без адреса (window.open) переходит сама страница — отдавать нечего
+                let navigated = Rc::new(Cell::new(url.is_none()));
+                let done = navigated.clone();
                 let handler = AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(
                     Box::new(move |_, _| {
-                        if let Some(url) = url.take() {
+                        if let Some(url) = url.take().filter(|_| !done.get()) {
+                            done.set(true);
                             v.Navigate(&HSTRING::from(url))?;
                         }
                         Ok(())
@@ -2125,19 +2134,25 @@ impl Browser {
                     &HSTRING::from(PASSWORD_SCRIPT),
                     &handler,
                 )?;
-                Ok(Page { controller, view })
+                Ok(Page {
+                    controller,
+                    view,
+                    navigated,
+                })
             })()
         };
         match result {
             Ok(page) => {
                 tab.page = Some(page);
                 if self.stuck.len() < 64 {
-                    self.stuck.push((id, Instant::now() + STUCK_AFTER));
+                    let now = Instant::now();
+                    self.stuck.push((id, now + UNSTARTED_AFTER));
+                    self.stuck.push((id, now + STUCK_AFTER));
                     unsafe {
                         let _ = SetTimer(
                             Some(self.host),
                             STUCK_TIMER,
-                            STUCK_AFTER.as_millis() as u32,
+                            UNSTARTED_AFTER.as_millis() as u32,
                             None,
                         );
                     }
@@ -3057,6 +3072,13 @@ impl Browser {
                 }
             }
             Some("focusActive") => self.focus_active(),
+            // список, открытый сам (загрузка началась), закрывается щелчком мимо, только если
+            // фокус в панели: страница его не отдаёт
+            Some("focusPanel") => unsafe {
+                let _ = self
+                    .chrome
+                    .MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
+            },
             Some("translator") => self.side_translate(None),
             Some("zoomReset") => self.set_zoom(100),
             Some("space") => {
@@ -3778,25 +3800,25 @@ impl Browser {
         self.stuck = later;
         for (id, _) in due {
             let Some(tab) = self.tab(id) else { continue };
-            let Some(page) = tab.page.as_ref().filter(|_| tab.loading) else {
+            let Some(page) = tab.page.as_ref() else {
                 continue;
             };
-            unsafe {
-                // пока первая загрузка не дошла, источник ещё about:blank — берём адрес вкладки
-                let url = tab.url.clone();
-                let mut title = PWSTR::null();
-                let title = if page.view.DocumentTitle(&mut title).is_ok() {
-                    take_pwstr(title)
-                } else {
-                    String::new()
-                };
-                let blank =
-                    title.is_empty() || title == "about:blank" || url.contains(title.as_str());
-                if blank && url.starts_with("http") {
-                    eprintln!("[vervalivo] вкладка {id} не загрузилась за 12 с — открываю заново");
-                    // Reload повторил бы about:blank: первая загрузка ещё не закрепилась
+            // в странице всё ещё ничего: about:blank, ни один ответ сайта не закрепился.
+            // Переход не начался вовсе (после перезапуска 01.12 так висела вкладка YouTube:
+            // чёрная, без заголовка и без загрузки) — открыть сразу; начался, но сайт молчит
+            // 12 с — открыть заново. Reload тут не годится: он повторил бы about:blank
+            let url = tab.url.clone();
+            let empty = unsafe { source(&page.view) } == "about:blank";
+            let started = page.navigated.get();
+            let last_check = !self.stuck.iter().any(|s| s.0 == id);
+            if empty && url.starts_with("http") && (!started || last_check) {
+                page.navigated.set(true);
+                eprintln!("[vervalivo] вкладка {id}: страница пустая — открываю {url} заново");
+                unsafe {
                     let _ = page.view.Navigate(&HSTRING::from(url.as_str()));
                 }
+                // второй проверки для этой вкладки уже не нужно
+                self.stuck.retain(|s| s.0 != id);
             }
         }
         if let Some(next) = self.stuck.iter().map(|(_, at)| *at).min() {

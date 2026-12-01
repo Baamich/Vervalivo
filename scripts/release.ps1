@@ -17,6 +17,10 @@ cargo build --release --bins
 if ($LASTEXITCODE -ne 0) { throw "cargo build" }
 $dist = Join-Path $root "dist"
 New-Item -ItemType Directory -Force $dist | Out-Null
+# only this release in dist\: files of earlier versions are already on GitHub
+Get-ChildItem $dist -File -Filter "Vervalivo-*" |
+  Where-Object { $_.Name -notlike "*-$version.exe*" } |
+  ForEach-Object { Remove-Item $_.FullName -Force; Write-Host "removed old $($_.Name)" }
 
 function Write-Sha($file) {
   $hash = (Get-FileHash $file -Algorithm SHA256).Hash.ToLower()

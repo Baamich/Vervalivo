@@ -159,12 +159,11 @@ const AUTOHIDE_GAP: i32 = 2;
 
 /// У каких краёв монитора окна спрятана панель задач: слева, сверху, справа, снизу.
 fn autohide_taskbar_edges(window: HWND) -> [bool; 4] {
+    use windows::Win32::Graphics::Gdi::MonitorFromRect;
     use windows::Win32::Graphics::Gdi::{
         GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
     };
-    use windows::Win32::UI::Shell::{
-        SHAppBarMessage, ABE_BOTTOM, ABE_LEFT, ABE_RIGHT, ABE_TOP, ABM_GETAUTOHIDEBAREX, APPBARDATA,
-    };
+    use windows::Win32::UI::Shell::{SHAppBarMessage, ABM_GETSTATE, APPBARDATA};
     let mut info = MONITORINFO {
         cbSize: std::mem::size_of::<MONITORINFO>() as u32,
         ..Default::default()
@@ -173,15 +172,64 @@ fn autohide_taskbar_edges(window: HWND) -> [bool; 4] {
     if !unsafe { GetMonitorInfoW(monitor, &mut info) }.as_bool() {
         return [false; 4];
     }
-    [ABE_LEFT, ABE_TOP, ABE_RIGHT, ABE_BOTTOM].map(|edge| {
-        let mut data = APPBARDATA {
-            cbSize: std::mem::size_of::<APPBARDATA>() as u32,
-            uEdge: edge,
-            rc: info.rcMonitor,
-            ..Default::default()
-        };
-        unsafe { SHAppBarMessage(ABM_GETAUTOHIDEBAREX, &mut data) != 0 }
-    })
+    // ABM_GETAUTOHIDEBAREX на Windows 10 01.12 ответил «нет» у всех краёв при включённом
+    // автоскрытии. Берём состояние (ABS_AUTOHIDE) и край по окну самой панели на этом мониторе
+    let mut data = APPBARDATA {
+        cbSize: std::mem::size_of::<APPBARDATA>() as u32,
+        ..Default::default()
+    };
+    const ABS_AUTOHIDE: usize = 1;
+    if unsafe { SHAppBarMessage(ABM_GETSTATE, &mut data) } & ABS_AUTOHIDE == 0 {
+        return [false; 4];
+    }
+    let mon = info.rcMonitor;
+    let mut edges = [false; 4];
+    let mut bars = Vec::new();
+    unsafe {
+        if let Ok(main) = FindWindowW(w!("Shell_TrayWnd"), PCWSTR::null()) {
+            bars.push(main);
+        }
+        let mut prev = None;
+        while let Ok(bar) = FindWindowExW(None, prev, w!("Shell_SecondaryTrayWnd"), PCWSTR::null())
+        {
+            bars.push(bar);
+            prev = Some(bar);
+            if bars.len() > 8 {
+                break;
+            }
+        }
+    }
+    for bar in bars {
+        let mut r = RECT::default();
+        if unsafe { GetWindowRect(bar, &mut r) }.is_err()
+            || unsafe { MonitorFromRect(&r, MONITOR_DEFAULTTONEAREST) } != monitor
+        {
+            continue;
+        }
+        let (cx, cy) = ((r.left + r.right) / 2, (r.top + r.bottom) / 2);
+        let (mx, my) = ((mon.left + mon.right) / 2, (mon.top + mon.bottom) / 2);
+        if r.right - r.left >= r.bottom - r.top {
+            edges[if cy > my { 3 } else { 1 }] = true;
+        } else {
+            edges[if cx > mx { 2 } else { 0 }] = true;
+        }
+    }
+    edges
+}
+
+/// Весь монитор окна.
+fn monitor_full_rect(window: HWND) -> Option<RECT> {
+    use windows::Win32::Graphics::Gdi::{
+        GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+    };
+    let mut info = MONITORINFO {
+        cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    let monitor = unsafe { MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST) };
+    unsafe { GetMonitorInfoW(monitor, &mut info) }
+        .as_bool()
+        .then_some(info.rcMonitor)
 }
 
 /// Рабочая область монитора окна (без закреплённой панели задач; с автоскрытой — весь монитор).
@@ -253,6 +301,39 @@ fn create_window(class_name: &HSTRING, host: bool) -> Result<HWND, String> {
             None,
         )
         .map_err(|e| format!("окно не создалось: {e}"))
+        .inspect(|&window| {
+            if !host {
+                set_window_icons(window, instance.into());
+            }
+        })
+    }
+}
+
+/// Значки окна явно, большой и маленький нужного размера: одного значка класса панели задач
+/// бывает мало — 01.12 кнопка запущенного Vervalivo на панели была пустой.
+fn set_window_icons(window: HWND, instance: windows::Win32::Foundation::HINSTANCE) {
+    unsafe {
+        for (kind, w, h) in [
+            (ICON_BIG, SM_CXICON, SM_CYICON),
+            (ICON_SMALL, SM_CXSMICON, SM_CYSMICON),
+        ] {
+            let icon = LoadImageW(
+                Some(instance),
+                PCWSTR(1 as _),
+                IMAGE_ICON,
+                GetSystemMetrics(w),
+                GetSystemMetrics(h),
+                LR_DEFAULTCOLOR,
+            );
+            if let Ok(icon) = icon {
+                SendMessageW(
+                    window,
+                    WM_SETICON,
+                    Some(WPARAM(kind as usize)),
+                    Some(LPARAM(icon.0 as isize)),
+                );
+            }
+        }
     }
 }
 
@@ -425,21 +506,17 @@ extern "system" fn window_proc(window: HWND, msg: u32, wparam: WPARAM, lparam: L
             let dpi = windows::Win32::UI::HiDpi::GetDpiForWindow(window);
             let frame = windows::Win32::UI::HiDpi::GetSystemMetricsForDpi(SM_CXFRAME, dpi)
                 + windows::Win32::UI::HiDpi::GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
-            let cut = frame + AUTOHIDE_GAP;
-            let [left, top, right, bottom] = autohide_taskbar_edges(window);
-            if left {
-                info.ptMaxPosition.x += cut;
-                info.ptMaxSize.x -= cut;
-            }
-            if top {
-                info.ptMaxPosition.y += cut;
-                info.ptMaxSize.y -= cut;
-            }
-            if right {
-                info.ptMaxSize.x -= cut;
-            }
-            if bottom {
-                info.ptMaxSize.y -= cut;
+            // развёрнутое окно задаём явно от рабочей области: рамка за краем экрана, как
+            // у Windows, а у края автоскрытой панели — наоборот, 2 точки до края
+            if let (Some(mon), Some(work)) = (monitor_full_rect(window), work_rect(window)) {
+                let edges = autohide_taskbar_edges(window);
+                let out = |edge: usize| if edges[edge] { -AUTOHIDE_GAP } else { frame };
+                info.ptMaxPosition.x = work.left - mon.left - out(0);
+                info.ptMaxPosition.y = work.top - mon.top - out(1);
+                info.ptMaxSize.x = work.right - work.left + out(0) + out(2);
+                info.ptMaxSize.y = work.bottom - work.top + out(1) + out(3);
+                info.ptMaxTrackSize.x = info.ptMaxTrackSize.x.max(info.ptMaxSize.x);
+                info.ptMaxTrackSize.y = info.ptMaxTrackSize.y.max(info.ptMaxSize.y);
             }
             result
         },

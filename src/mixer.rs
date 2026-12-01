@@ -58,8 +58,10 @@ pub fn name_sessions(browser_pid: u32) {
         return;
     }
     let ours = family(browser_pid);
+    // номер ресурса значка (-1, как в build.rs), а не порядковый: с «,0» микшер 01.12 показал
+    // значок WebView2
     let icon = std::env::current_exe()
-        .map(|p| format!("{},0", p.display()))
+        .map(|p| format!("{},-1", p.display()))
         .unwrap_or_default();
     unsafe {
         let Ok(devices) =
@@ -89,20 +91,16 @@ pub fn name_sessions(browser_pid: u32) {
                 if !control.GetProcessId().is_ok_and(|pid| ours.contains(&pid)) {
                     continue;
                 }
-                let named = control
-                    .GetDisplayName()
-                    .map(|p: PWSTR| {
-                        let text = p.to_string().unwrap_or_default();
-                        CoTaskMemFree(Some(p.0 as *const _));
-                        text == NAME
-                    })
-                    .unwrap_or(false);
-                if !named {
+                let read = |p: PWSTR| {
+                    let text = p.to_string().unwrap_or_default();
+                    CoTaskMemFree(Some(p.0 as *const _));
+                    text
+                };
+                if control.GetDisplayName().map(read).unwrap_or_default() != NAME {
                     let _ = control.SetDisplayName(&HSTRING::from(NAME), std::ptr::null());
-                    if !icon.is_empty() {
-                        let _ =
-                            control.SetIconPath(&HSTRING::from(icon.as_str()), std::ptr::null());
-                    }
+                }
+                if !icon.is_empty() && control.GetIconPath().map(read).unwrap_or_default() != icon {
+                    let _ = control.SetIconPath(&HSTRING::from(icon.as_str()), std::ptr::null());
                 }
             }
         }
