@@ -1,0 +1,624 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title data-t="title"></title>
+<style>
+  :root {
+    --sky: #0e1322; --sky-2: #182038; --sky-3: #222b47; --line: #26304d;
+    --text: #e6e9f2; --dim: #8a93ad; --dawn: #f2a65a; --red: #e5484d;
+    color-scheme: dark;
+    --rail: #0a0e1a; --field: var(--sky); --font: "Segoe UI", sans-serif; --radius: 8px;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body { height: 100%; }
+  body {
+    margin: 0; display: flex; flex-direction: column; align-items: center;
+    background: radial-gradient(ellipse at 50% 130%, #241f3a 0%, var(--sky) 55%);
+    color: var(--text); font: 14px "Segoe UI", sans-serif;
+  }
+  /* часы: свои посередине, слева и справа можно добавить ещё пояс (всего до трёх) */
+  header { margin-top: 9vh; display: flex; align-items: center; gap: 14px; position: relative; user-select: none; }
+  .clocks { display: flex; align-items: center; gap: 56px; position: relative; }
+  .ck { position: relative; text-align: center; cursor: grab; padding: 4px 10px; border-radius: 12px; }
+  .ck.dragging { opacity: .45; }
+  .ck .time { font: 300 44px Bahnschrift, "Segoe UI", sans-serif; letter-spacing: .02em; color: #c9cfe6; }
+  .ck.own .time { font-size: 64px; color: var(--text); }
+  .ck .sub { color: var(--dim); margin-top: 2px; font-size: 13px; }
+  .ck.own .sub { font-size: 15px; }
+  .ck .x {
+    position: absolute; top: 2px; right: -6px; width: 22px; height: 22px; border: 0; border-radius: 6px;
+    background: none; color: var(--dim); cursor: pointer; visibility: hidden; display: grid; place-items: center;
+  }
+  .ck:hover .x { visibility: visible; }
+  .ck .x:hover { background: var(--sky-2); color: var(--text); }
+  .addck {
+    width: 34px; height: 34px; border: 1px dashed var(--line); border-radius: 10px; background: none; color: var(--dim);
+    cursor: pointer; display: grid; place-items: center; opacity: 0; transition: opacity .15s;
+  }
+  header:hover .addck { opacity: 1; }
+  .addck:hover { color: var(--text); border-color: var(--dim); }
+  #ckDrop {
+    position: absolute; top: 8px; bottom: 8px; width: 4px; border-radius: 2px; background: var(--dawn);
+    box-shadow: 0 0 12px var(--dawn); pointer-events: none;
+  }
+  #zones { max-height: 300px; overflow-y: auto; margin-top: 8px; }
+  .zone { display: flex; gap: 10px; padding: 7px 10px; border-radius: 8px; cursor: pointer; }
+  .zone:hover, .zone.on { background: var(--sky-3); }
+  .zone span { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .zone small { color: var(--dim); font: 12px Bahnschrift, "Segoe UI", sans-serif; }
+  /* плитки — посередине свободного места под часами */
+  main { width: min(1100px, 94vw); margin: auto 0; padding-bottom: 6vh; }
+  .tiles { display: flex; flex-wrap: wrap; justify-content: center; gap: 16px; }
+  .tile {
+    position: relative; width: 144px; height: 144px; flex: none; display: flex; flex-direction: column; align-items: center;
+    justify-content: center; gap: 12px; padding: 18px 10px 12px; border-radius: 12px; text-decoration: none; color: var(--text);
+    background: var(--sky-2); border: 1px solid transparent; cursor: pointer; font: inherit;
+  }
+  .tile:hover { border-color: var(--line); background: var(--sky-3); }
+  .badge {
+    width: 60px; height: 60px; border-radius: 16px; display: grid; place-items: center; overflow: hidden;
+    background: var(--sky); color: var(--dawn); font: 600 20px Bahnschrift, sans-serif;
+  }
+  .badge img { width: 40px; height: 40px; object-fit: contain; }
+  .name { max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 13.5px; }
+  /* карандаш и крестик — в углу, над значком не висят */
+  .tools { position: absolute; top: 4px; right: 4px; display: flex; gap: 0; visibility: hidden; }
+  .tile:hover .tools, .tools:focus-within { visibility: visible; }
+  .tools button {
+    width: 22px; height: 22px; border: 0; border-radius: 6px; padding: 0; display: grid; place-items: center;
+    background: none; color: var(--dim); cursor: pointer;
+  }
+  .tools button:hover { background: var(--sky); color: var(--text); }
+  svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  /* перетаскивание: плитка бледнеет, место вставки — светящаяся черта */
+  .tiles { position: relative; }
+  .tile.dragging { opacity: .45; }
+  body.dragging, body.dragging .tile { cursor: grabbing; }
+  #drop {
+    position: absolute; width: 4px; z-index: 3; border-radius: 2px; background: var(--dawn);
+    box-shadow: 0 0 12px var(--dawn); pointer-events: none; transition: left .08s, top .08s;
+  }
+  .add { border: 1px dashed var(--line); background: none; color: var(--dim); }
+  .add .badge { background: none; color: var(--dim); }
+  .add .badge svg { width: 26px; height: 26px; }
+  .add:hover { color: var(--text); }
+
+  dialog {
+    width: 380px; background: var(--sky-2); color: var(--text); border: 1px solid var(--line); border-radius: 14px; padding: 20px 22px;
+  }
+  dialog::backdrop { background: rgba(5, 8, 16, .6); }
+  dialog h2 { font: 600 17px Bahnschrift, "Segoe UI", sans-serif; margin: 0 0 14px; }
+  label { display: block; color: var(--dim); font-size: 12px; margin: 10px 0 4px; }
+  input[type=text] {
+    width: 100%; height: 34px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--line);
+    background: var(--sky); color: var(--text); font: inherit; outline: none;
+  }
+  input[type=text]:focus { border-color: var(--dawn); }
+  .iconrow { display: flex; align-items: center; gap: 10px; }
+  .iconrow .badge { width: 52px; height: 52px; flex: none; }
+  .iconrow .badge img { width: 36px; height: 36px; }
+  .iconrow small { color: var(--dim); flex: 1; }
+  .btn {
+    height: 32px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--line);
+    background: var(--sky); color: var(--text); font: inherit; cursor: pointer;
+  }
+  .btn:hover { background: var(--sky-3); }
+  .btn.main { background: var(--dawn); border-color: var(--dawn); color: #1a1206; font-weight: 600; }
+  .btn.danger { color: var(--red); margin-right: auto; }
+  .row { display: flex; gap: 8px; justify-content: flex-end; margin-top: 18px; }
+  .bad { color: var(--red); font-size: 12px; min-height: 16px; margin-top: 4px; }
+  /* светлая тема — последней: перебивает и цвета, заданные выше напрямую */
+  @media (prefers-color-scheme: light) {
+    :root {
+      --sky: #f3f5fa; --sky-2: #ffffff; --sky-3: #e7ebf3; --line: #d5dbe7;
+      --text: #1b2233; --dim: #5d6882; --dawn: #d9822b; color-scheme: light;
+    }
+    body { background: radial-gradient(ellipse at 50% 130%, #e6e0f7 0%, var(--sky) 55%); }
+    .ck .time { color: #3a4560; }
+  }
+  .tile { border-radius: calc(var(--radius) + 4px); }
+  .badge { border-radius: calc(var(--radius) + 6px); }
+  /* тема: шрифт и скругление */
+  body, button, input, select, textarea, h1, h2 { font-family: var(--font); }
+</style>
+</head>
+<body>
+<header>
+  <button class="addck" id="addLeft"></button>
+  <div class="clocks" id="clocks"></div>
+  <button class="addck" id="addRight"></button>
+</header>
+<main>
+  <div class="tiles" id="tiles"></div>
+</main>
+<dialog id="pick">
+  <h2 data-t="zoneTitle"></h2>
+  <input id="zoneFind" type="text" spellcheck="false">
+  <div id="zones"></div>
+  <div class="row"><button class="btn" id="zoneCancel" data-t="cancel"></button></div>
+</dialog>
+<dialog id="edit">
+  <h2 id="editTitle"></h2>
+  <label for="fName" data-t="name"></label>
+  <input id="fName" type="text" spellcheck="false" maxlength="60">
+  <label for="fUrl" data-t="url"></label>
+  <input id="fUrl" type="text" spellcheck="false" placeholder="youtube.com">
+  <div class="bad" id="fBad"></div>
+  <label data-t="icon"></label>
+  <div class="iconrow">
+    <div class="badge" id="fIcon"></div>
+    <small id="fIconNote"></small>
+    <button class="btn" id="fSite" data-t="fromSite"></button>
+    <button class="btn" id="fFile" data-t="ownFile"></button>
+    <input id="fPick" type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/x-icon" hidden>
+  </div>
+  <div class="row">
+    <button class="btn danger" id="fRemove" data-t="remove"></button>
+    <button class="btn" id="fCancel" data-t="cancel"></button>
+    <button class="btn main" id="fSave" data-t="save"></button>
+  </div>
+</dialog>
+<script>
+  // тема: цвета, шрифт и скругление приходят от браузера (тёмная и светлая — по prefers-color-scheme)
+  let themeVars = null;
+  const THEME_KEYS = { sky: "--sky", sky2: "--sky-2", sky3: "--sky-3", line: "--line", text: "--text", dim: "--dim",
+    accent: "--dawn", rail: "--rail", field: "--field", font: "--font", radius: "--radius" };
+  function applyTheme(next) {
+    if (next) themeVars = next;
+    if (!themeVars) return;
+    const light = matchMedia("(prefers-color-scheme: light)").matches;
+    const v = themeVars[light ? "light" : "dark"] || {};
+    const st = document.documentElement.style;
+    for (const [k, css] of Object.entries(THEME_KEYS)) {
+      if (v[k] === undefined) { st.removeProperty(css); continue; }
+      const value = k === "radius" ? v[k] + "px"
+        : k === "font" ? v[k].split(",").map((f) => '"' + f.trim() + '"').join(", ") + ', "Segoe UI", sans-serif'
+        : v[k];
+      st.setProperty(css, value);
+    }
+    document.documentElement.dataset.tab = v.tab || "";
+  }
+  matchMedia("(prefers-color-scheme: light)").addEventListener("change", () => applyTheme());
+
+  const WORDS = {
+    ru: {
+      title: "Новая вкладка", add: "Добавить", addTitle: "Новая панель", editTitle: "Изменить панель",
+      name: "Название", url: "Адрес", icon: "Значок", fromSite: "С сайта", ownFile: "Свой файл…",
+      siteNote: "Возьмём с сайта сам", ownNote: "Свой значок", badUrl: "Нужен адрес сайта, например youtube.com",
+      edit: "Изменить", remove: "Удалить", cancel: "Отмена", save: "Сохранить",
+      addClock: "Добавить часы другого пояса", zoneTitle: "Часовой пояс", zoneFind: "Город или пояс, например Tokyo",
+      dragClock: "Перетащите, чтобы поменять местами", hours: "{h} ч", same: "как у вас",
+      today: "сегодня", tomorrow: "завтра", yesterday: "вчера",
+    },
+    en: {
+      title: "New tab", add: "Add", addTitle: "New tile", editTitle: "Edit tile",
+      name: "Name", url: "Address", icon: "Icon", fromSite: "From site", ownFile: "Own file…",
+      siteNote: "Taken from the site", ownNote: "Your own icon", badUrl: "Needs a site address, for example youtube.com",
+      edit: "Edit", remove: "Remove", cancel: "Cancel", save: "Save",
+      addClock: "Add a clock for another time zone", zoneTitle: "Time zone", zoneFind: "City or zone, for example Tokyo",
+      dragClock: "Drag to reorder", hours: "{h} h", same: "same as yours",
+      today: "today", tomorrow: "tomorrow", yesterday: "yesterday",
+    },
+  };
+  const sys = navigator.language.toLowerCase().startsWith("ru") ? "ru" : "en";
+  let lang = sys;
+  let tz;
+  const t = (k) => WORDS[lang][k] ?? WORDS.en[k] ?? k;
+  const $ = (id) => document.getElementById(id);
+  const send = (msg) => window.chrome.webview.postMessage(msg);
+  const PEN = '<svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg>';
+  const CROSS = '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>';
+  const PLUS = '<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>';
+  let tiles = [];
+  // что правим: плитка (или null — новая) и выбранный значок
+  let editing = null;
+  let draftIcon = "";
+  let draftCustom = false;
+
+  function host(url) {
+    try { return new URL(url).host.replace(/^www\./, ""); } catch { return url; }
+  }
+
+  // буква сайта, а не поддомена: en.wikipedia.org → W
+  function letter(title, url) {
+    if (title) return title.charAt(0).toUpperCase();
+    const parts = host(url).split(".");
+    return (parts.length > 1 ? parts[parts.length - 2] : parts[0]).charAt(0).toUpperCase();
+  }
+
+  function badge(el, icon, title, url) {
+    el.replaceChildren();
+    if (icon) el.append(Object.assign(document.createElement("img"), { src: icon, alt: "" }));
+    else el.textContent = letter(title, url);
+  }
+
+  // ---------- часы ----------
+  let clocks = [""];
+  const city = (zone) => zone.split("/").pop().replace(/_/g, " ");
+  // смещение пояса в минутах относительно UTC сейчас
+  function offset(zone) {
+    try {
+      const p = new Intl.DateTimeFormat("en-US", { timeZone: zone, timeZoneName: "longOffset" })
+        .formatToParts(new Date()).find((x) => x.type === "timeZoneName").value;
+      const m = p.match(/([+-])(\d\d):(\d\d)/);
+      return m ? (m[1] === "-" ? -1 : 1) * (Number(m[2]) * 60 + Number(m[3])) : 0;
+    } catch { return 0; }
+  }
+  const ownZone = () => tz || Intl.DateTimeFormat().resolvedOptions().timeZone;
+
+  function renderClocks() {
+    const own = ownZone();
+    const items = clocks.map((zone, i) => {
+      const el = document.createElement("div");
+      el.className = "ck" + (zone ? "" : " own");
+      el.title = t("dragClock");
+      const time = document.createElement("div");
+      time.className = "time";
+      const sub = document.createElement("div");
+      sub.className = "sub";
+      el.append(time, sub);
+      el.dataset.zone = zone;
+      if (zone) {
+        const x = Object.assign(document.createElement("button"), { className: "x", title: t("remove"), innerHTML: CROSS });
+        x.addEventListener("pointerdown", (e) => e.stopPropagation());
+        x.onclick = () => saveClocks(clocks.filter((_, j) => j !== i));
+        el.append(x);
+      }
+      dragClock(el, i);
+      return el;
+    });
+    const drop = Object.assign(document.createElement("div"), { id: "ckDrop", hidden: true });
+    $("clocks").replaceChildren(...items, drop);
+    const room = clocks.length < 3;
+    for (const id of ["addLeft", "addRight"]) {
+      $(id).hidden = !room;
+      $(id).innerHTML = PLUS;
+      $(id).title = t("addClock");
+    }
+    tick();
+  }
+
+  function tick() {
+    const now = new Date();
+    const own = ownZone();
+    for (const el of $("clocks").querySelectorAll(".ck")) {
+      const zone = el.dataset.zone || own;
+      el.querySelector(".time").textContent = now.toLocaleTimeString(lang, { hour: "2-digit", minute: "2-digit", timeZone: zone });
+      const sub = el.querySelector(".sub");
+      if (!el.dataset.zone) {
+        sub.textContent = now.toLocaleDateString(lang, { weekday: "long", day: "numeric", month: "long", timeZone: zone });
+        continue;
+      }
+      const diff = (offset(zone) - offset(own)) / 60;
+      const hours = diff === 0 ? t("same") : t("hours").replace("{h}", (diff > 0 ? "+" : "") + diff);
+      const day = (z) => now.toLocaleDateString("en-CA", { timeZone: z });
+      const shift = Math.round((Date.parse(day(zone)) - Date.parse(day(own))) / 86400000);
+      const when = shift === 0 ? "" : " · " + t(shift > 0 ? "tomorrow" : "yesterday");
+      sub.textContent = city(zone) + " · " + hours + when;
+    }
+  }
+
+  function saveClocks(next) {
+    clocks = next;
+    renderClocks();
+    send({ cmd: "setClocks", clocks });
+  }
+
+  // перетаскивание часов: черта — куда встанут
+  function dragClock(el, from) {
+    el.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0) return;
+      const start = e.clientX;
+      let moving = false, to = -1;
+      const move = (ev) => {
+        if (!moving && Math.abs(ev.clientX - start) < 6) return;
+        moving = true;
+        el.classList.add("dragging");
+        const list = [...$("clocks").querySelectorAll(".ck")];
+        to = list.findIndex((c) => { const r = c.getBoundingClientRect(); return ev.clientX < r.left + r.width / 2; });
+        if (to < 0) to = list.length;
+        const box = $("clocks").getBoundingClientRect();
+        const ref = list[Math.min(to, list.length - 1)].getBoundingClientRect();
+        const x = to < list.length ? ref.left - 28 : ref.right + 28;
+        const drop = $("ckDrop");
+        drop.hidden = false;
+        drop.style.left = (x - box.left - 2) + "px";
+      };
+      const up = () => {
+        removeEventListener("pointermove", move);
+        removeEventListener("pointerup", up);
+        el.classList.remove("dragging");
+        $("ckDrop").hidden = true;
+        if (!moving || to < 0) return;
+        const at = to > from ? to - 1 : to;
+        if (at === from) return;
+        const next = clocks.slice();
+        const [zone] = next.splice(from, 1);
+        next.splice(at, 0, zone);
+        saveClocks(next);
+      };
+      addEventListener("pointermove", move);
+      addEventListener("pointerup", up);
+    });
+  }
+
+  // как ищут по-русски: город, страна, сокращение (МСК, MSK)
+  const ALIASES = {
+    "Europe/Moscow": "москва мск msk россия рф russia moscow санкт-петербург питер спб казань нижний новгород",
+    "Europe/Samara": "самара тольятти ижевск ульяновск россия msk+1 мск+1",
+    "Europe/Volgograd": "волгоград россия",
+    "Europe/Saratov": "саратов россия",
+    "Europe/Kaliningrad": "калининград россия msk-1 мск-1",
+    "Asia/Yekaterinburg": "екатеринбург челябинск пермь уфа тюмень россия мск+2",
+    "Asia/Omsk": "омск россия мск+3",
+    "Asia/Novosibirsk": "новосибирск россия мск+4",
+    "Asia/Barnaul": "барнаул россия",
+    "Asia/Krasnoyarsk": "красноярск кемерово новокузнецк россия мск+4",
+    "Asia/Irkutsk": "иркутск улан-удэ россия мск+5",
+    "Asia/Yakutsk": "якутск чита россия мск+6",
+    "Asia/Vladivostok": "владивосток хабаровск россия мск+7",
+    "Asia/Magadan": "магадан россия мск+8",
+    "Asia/Kamchatka": "камчатка петропавловск россия мск+9",
+    "Europe/Kiev": "киев украина kyiv", "Europe/Kyiv": "киев украина",
+    "Europe/Minsk": "минск беларусь", "Asia/Almaty": "алматы казахстан", "Asia/Tashkent": "ташкент узбекистан",
+    "Asia/Tbilisi": "тбилиси грузия", "Asia/Yerevan": "ереван армения", "Asia/Baku": "баку азербайджан",
+    "Europe/Berlin": "берлин германия cet", "Europe/London": "лондон англия великобритания gmt", "Europe/Paris": "париж франция",
+    "Europe/Istanbul": "стамбул турция", "Asia/Dubai": "дубай оаэ", "Asia/Tokyo": "токио япония jst",
+    "Asia/Shanghai": "пекин шанхай китай", "Asia/Seoul": "сеул корея", "Asia/Bangkok": "бангкок таиланд",
+    "America/New_York": "нью-йорк сша est", "America/Los_Angeles": "лос-анджелес сша pst", "America/Chicago": "чикаго сша",
+  };
+
+  // выбор пояса: свой список по всем поясам, с поиском по городу
+  let addAt = "right";
+  const ZONES = Intl.supportedValuesOf ? Intl.supportedValuesOf("timeZone") : [];
+  function openPick(side) {
+    addAt = side;
+    $("zoneFind").placeholder = t("zoneFind");
+    $("zoneFind").value = "";
+    renderZones();
+    $("pick").showModal();
+    $("zoneFind").focus();
+  }
+  function renderZones() {
+    const q = $("zoneFind").value.trim().toLowerCase();
+    const hay = (z) => (z + " " + (ALIASES[z] || "")).toLowerCase().replace(/_/g, " ");
+    // сначала то, где совпало начало слова
+    // слово целиком — выше начала слова, то — выше остального; при равенстве — порядок списка (Москва первой)
+    const order = Object.keys(ALIASES);
+    const score = (z) => {
+      const words = hay(z).split(/[\s\/-]+/);
+      return words.includes(q) ? 3 : words.some((w) => w.startsWith(q)) ? 2 : 1;
+    };
+    const rank = (z) => (order.includes(z) ? order.indexOf(z) : 999);
+    const list = ZONES.filter((z) => !q || hay(z).includes(q))
+      .sort((a, b) => score(b) - score(a) || rank(a) - rank(b))
+      .slice(0, 80);
+    $("zones").replaceChildren(...list.map((z, i) => {
+      const row = document.createElement("div");
+      row.className = "zone" + (i === 0 && q ? " on" : "");
+      const name = document.createElement("span");
+      const ru = ALIASES[z] ? ALIASES[z].split(" ")[0] : "";
+      name.textContent = (ru ? ru.charAt(0).toUpperCase() + ru.slice(1) + " · " : "") + city(z) + " — " + z.replace(/_/g, " ");
+      const o = offset(z);
+      const small = document.createElement("small");
+      small.textContent = "UTC" + (o >= 0 ? "+" : "-") + String(Math.floor(Math.abs(o) / 60)).padStart(2, "0") + ":" + String(Math.abs(o) % 60).padStart(2, "0");
+      row.append(name, small);
+      row.onclick = () => pickZone(z);
+      return row;
+    }));
+  }
+  function pickZone(z) {
+    $("pick").close();
+    if (clocks.includes(z) || clocks.length >= 3) return;
+    saveClocks(addAt === "left" ? [z, ...clocks] : [...clocks, z]);
+  }
+  $("zoneFind").addEventListener("input", renderZones);
+  $("zoneFind").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") { const first = $("zones").querySelector(".zone"); if (first) first.click(); }
+  });
+  $("zoneCancel").onclick = () => $("pick").close();
+  $("addLeft").onclick = () => openPick("left");
+  $("addRight").onclick = () => openPick("right");
+
+  function translate() {
+    for (const el of document.querySelectorAll("[data-t]")) el.textContent = t(el.dataset.t);
+    document.title = t("title");
+    renderClocks();
+    render();
+  }
+
+  function render() {
+    const list = tiles.map((s) => {
+      const a = document.createElement("a");
+      a.className = "tile";
+      a.href = s.url;
+      a.title = (s.title ? s.title + "\n" : "") + s.url;
+      // без значка: пусть браузер возьмёт его у самой вкладки, когда сайт откроется (уже со входом)
+      if (!s.icon) a.addEventListener("click", () => send({ cmd: "tileOpen", id: s.id }));
+      const b = document.createElement("div");
+      b.className = "badge";
+      badge(b, s.icon, s.title, s.url);
+      const n = document.createElement("div");
+      n.className = "name";
+      n.textContent = s.title || host(s.url);
+      const tools = document.createElement("div");
+      tools.className = "tools";
+      const pen = Object.assign(document.createElement("button"), { title: t("edit"), innerHTML: PEN });
+      pen.onclick = (e) => { e.preventDefault(); openEdit(s); };
+      const x = Object.assign(document.createElement("button"), { title: t("remove"), innerHTML: CROSS });
+      x.onclick = (e) => { e.preventDefault(); remove(s); };
+      tools.append(pen, x);
+      a.append(b, n, tools);
+      return a;
+    });
+    const add = document.createElement("button");
+    add.className = "tile add";
+    add.title = t("addTitle");
+    add.innerHTML = '<div class="badge">' + PLUS + "</div>";
+    add.append(Object.assign(document.createElement("div"), { className: "name", textContent: t("add") }));
+    add.onclick = () => openEdit(null);
+    const drop = Object.assign(document.createElement("div"), { id: "drop", hidden: true });
+    $("tiles").replaceChildren(...list, add, drop);
+    list.forEach((a, i) => dragging(a, tiles[i]));
+  }
+
+  // ---------- перетаскивание плиток ----------
+  function dragging(a, tile) {
+    a.addEventListener("dragstart", (e) => e.preventDefault());
+    a.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0 || e.target.closest(".tools")) return;
+      const start = { x: e.clientX, y: e.clientY };
+      let moving = false;
+      let to = -1;
+      const move = (ev) => {
+        if (!moving) {
+          if (Math.hypot(ev.clientX - start.x, ev.clientY - start.y) < 6) return;
+          moving = true;
+          a.classList.add("dragging");
+          document.body.classList.add("dragging");
+        }
+        to = place(ev.clientX, ev.clientY, a);
+      };
+      const up = () => {
+        removeEventListener("pointermove", move);
+        removeEventListener("pointerup", up);
+        if (!moving) return;
+        // отпустили после перетаскивания — ссылку не открываем
+        a.addEventListener("click", (c) => c.preventDefault(), { once: true });
+        a.classList.remove("dragging");
+        document.body.classList.remove("dragging");
+        $("drop").hidden = true;
+        const from = tiles.indexOf(tile);
+        if (to < 0 || from < 0) return;
+        const at = to > from ? to - 1 : to;
+        if (at === from) return;
+        tiles.splice(from, 1);
+        tiles.splice(at, 0, tile);
+        render();
+        send({ cmd: "tileMove", id: tile.id, to: at });
+      };
+      addEventListener("pointermove", move);
+      addEventListener("pointerup", up);
+    });
+  }
+
+  // куда вставить: перед ближайшей плиткой или после неё; черта — посередине промежутка
+  function place(x, y, self) {
+    const items = [...$("tiles").querySelectorAll("a.tile")];
+    let best = -1, dist = Infinity;
+    items.forEach((el, i) => {
+      const r = el.getBoundingClientRect();
+      const d = Math.hypot(x - (r.left + r.width / 2), y - (r.top + r.height / 2));
+      if (d < dist) { dist = d; best = i; }
+    });
+    if (best < 0) return -1;
+    const r = items[best].getBoundingClientRect();
+    const after = x > r.left + r.width / 2;
+    const box = $("tiles").getBoundingClientRect();
+    const gap = 16;
+    const drop = $("drop");
+    drop.hidden = false;
+    drop.style.left = ((after ? r.right + gap / 2 : r.left - gap / 2) - box.left - 2) + "px";
+    drop.style.top = (r.top - box.top + 6) + "px";
+    drop.style.height = (r.height - 12) + "px";
+    return best + (after ? 1 : 0);
+  }
+
+  function remove(s) {
+    tiles = tiles.filter((v) => v !== s);
+    render();
+    send({ cmd: "tileRemove", id: s.id });
+  }
+
+  function openEdit(s) {
+    editing = s;
+    draftIcon = s ? s.icon : "";
+    draftCustom = s ? s.custom : false;
+    $("editTitle").textContent = t(s ? "editTitle" : "addTitle");
+    $("fName").value = s ? s.title : "";
+    $("fUrl").value = s ? s.url : "";
+    $("fBad").textContent = "";
+    $("fRemove").hidden = !s;
+    showIcon();
+    $("edit").showModal();
+    (s ? $("fName") : $("fUrl")).focus();
+  }
+
+  function showIcon() {
+    badge($("fIcon"), draftIcon, $("fName").value, normal($("fUrl").value) || "");
+    $("fIconNote").textContent = t(draftCustom ? "ownNote" : "siteNote");
+    $("fSite").hidden = !draftCustom;
+  }
+
+  // «youtube.com» → «https://youtube.com/»; не адрес — пусто
+  function normal(v) {
+    v = v.trim();
+    if (!v) return "";
+    if (!/^https?:\/\//i.test(v)) v = "https://" + v;
+    try {
+      const u = new URL(v);
+      return (u.protocol === "https:" || u.protocol === "http:") && u.hostname.includes(".") ? u.href : "";
+    } catch { return ""; }
+  }
+
+  $("fName").addEventListener("input", showIcon);
+  $("fUrl").addEventListener("input", () => { $("fBad").textContent = ""; showIcon(); });
+  $("fSite").onclick = () => { draftIcon = ""; draftCustom = false; showIcon(); };
+  $("fFile").onclick = () => $("fPick").click();
+  $("fPick").onchange = () => {
+    const file = $("fPick").files[0];
+    $("fPick").value = "";
+    if (!file) return;
+    // свой значок уменьшаем до 128 точек: в файл плиток идёт маленький PNG
+    const img = new Image();
+    img.onload = () => {
+      const k = Math.min(1, 128 / Math.max(img.width, img.height));
+      const c = Object.assign(document.createElement("canvas"), {
+        width: Math.max(1, Math.round(img.width * k)), height: Math.max(1, Math.round(img.height * k)),
+      });
+      c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+      draftIcon = c.toDataURL("image/png");
+      draftCustom = true;
+      URL.revokeObjectURL(img.src);
+      showIcon();
+    };
+    img.src = URL.createObjectURL(file);
+  };
+  $("fCancel").onclick = () => $("edit").close();
+  $("fRemove").onclick = () => { $("edit").close(); if (editing) remove(editing); };
+  $("fSave").onclick = save;
+  for (const id of ["fName", "fUrl"]) $(id).addEventListener("keydown", (e) => { if (e.key === "Enter") save(); });
+
+  function save() {
+    const url = normal($("fUrl").value);
+    if (!url) { $("fBad").textContent = t("badUrl"); $("fUrl").focus(); return; }
+    const tile = {
+      id: editing ? editing.id : 0,
+      title: $("fName").value.trim() || host(url),
+      url,
+      icon: draftCustom ? draftIcon : "",
+      custom: draftCustom,
+    };
+    send({ cmd: "tileSave", tile });
+    $("edit").close();
+  }
+
+  window.chrome.webview.addEventListener("message", (e) => {
+    const msg = e.data;
+    if (msg.themeVars) applyTheme(msg.themeVars);
+    if ("timezone" in msg) tz = msg.timezone || undefined;
+    if (Array.isArray(msg.clocks)) { clocks = msg.clocks; renderClocks(); }
+    if (msg.lang) { lang = msg.lang === "auto" ? sys : (WORDS[msg.lang] ? msg.lang : lang); translate(); }
+    if (msg.tiles) { tiles = msg.tiles; render(); }
+  });
+
+  translate();
+  // часы раз в минуту ровно на смене минуты: страница почти ничего не тратит
+  setTimeout(function next() { tick(); setTimeout(next, 60000 - Date.now() % 60000); }, 60000 - Date.now() % 60000);
+  send({ cmd: "hello" });
+  send({ cmd: "tiles" });
+</script>
+</body>
+</html>

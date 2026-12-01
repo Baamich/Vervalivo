@@ -1,0 +1,120 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title data-t="title"></title>
+<style>
+  :root {
+    --sky: #0e1322; --sky-2: #182038; --sky-3: #222b47; --line: #26304d;
+    --text: #e6e9f2; --dim: #8a93ad; --dawn: #f2a65a;
+    color-scheme: dark;
+    --rail: #0a0e1a; --field: var(--sky); --font: "Segoe UI", sans-serif; --radius: 8px;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; display: grid; place-items: center;
+    background: radial-gradient(ellipse at 50% 120%, #2a2340 0%, var(--sky) 60%); color: var(--text);
+    font: 15px "Segoe UI", sans-serif;
+  }
+  main { width: min(560px, 92vw); text-align: center; }
+  h1 { font: 600 32px Bahnschrift, "Segoe UI", sans-serif; margin: 0 0 8px; }
+  p { color: var(--dim); margin: 0 0 28px; line-height: 1.5; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  button {
+    height: 52px; border-radius: 10px; border: 1px solid var(--line); background: var(--sky-2);
+    color: var(--text); font: 600 16px Bahnschrift, "Segoe UI", sans-serif; cursor: pointer;
+  }
+  button:hover { border-color: var(--dawn); background: var(--sky-3); }
+  .later { margin-top: 18px; background: none; border: 0; height: auto; color: var(--dim); font: 13px "Segoe UI", sans-serif; }
+  .later:hover { color: var(--text); background: none; }
+  /* светлая тема — последней: перебивает и цвета, заданные выше напрямую */
+  @media (prefers-color-scheme: light) {
+    :root {
+      --sky: #f3f5fa; --sky-2: #ffffff; --sky-3: #e7ebf3; --line: #d5dbe7;
+      --text: #1b2233; --dim: #5d6882; --dawn: #d9822b; color-scheme: light;
+    }
+  }
+  /* тема: шрифт и скругление */
+  body, button, input, select, textarea, h1, h2 { font-family: var(--font); }
+</style>
+</head>
+<body>
+<main>
+  <h1 data-t="title"></h1>
+  <p data-t="hint"></p>
+  <div class="grid" id="engines"></div>
+  <button class="later" id="later" data-t="later"></button>
+</main>
+<script>
+  // тема: цвета, шрифт и скругление приходят от браузера (тёмная и светлая — по prefers-color-scheme)
+  let themeVars = null;
+  const THEME_KEYS = { sky: "--sky", sky2: "--sky-2", sky3: "--sky-3", line: "--line", text: "--text", dim: "--dim",
+    accent: "--dawn", rail: "--rail", field: "--field", font: "--font", radius: "--radius" };
+  function applyTheme(next) {
+    if (next) themeVars = next;
+    if (!themeVars) return;
+    const light = matchMedia("(prefers-color-scheme: light)").matches;
+    const v = themeVars[light ? "light" : "dark"] || {};
+    const st = document.documentElement.style;
+    for (const [k, css] of Object.entries(THEME_KEYS)) {
+      if (v[k] === undefined) { st.removeProperty(css); continue; }
+      const value = k === "radius" ? v[k] + "px"
+        : k === "font" ? v[k].split(",").map((f) => '"' + f.trim() + '"').join(", ") + ', "Segoe UI", sans-serif'
+        : v[k];
+      st.setProperty(css, value);
+    }
+    document.documentElement.dataset.tab = v.tab || "";
+  }
+  matchMedia("(prefers-color-scheme: light)").addEventListener("change", () => applyTheme());
+
+  const WORDS = {
+    ru: {
+      title: "Где искать?",
+      hint: "Выберите поисковик для адресной строки. Порядок случайный, ни один не продвигаем. Поменять можно в настройках.",
+      later: "Решу потом — пока Google",
+    },
+    en: {
+      title: "Where to search?",
+      hint: "Pick a search engine for the address bar. The order is random, none is promoted. You can change it in settings.",
+      later: "Decide later — Google for now",
+    },
+  };
+  const sys = navigator.language.toLowerCase().startsWith("ru") ? "ru" : "en";
+  let lang = sys;
+  const t = (k) => WORDS[lang][k] ?? WORDS.en[k] ?? k;
+  const $ = (id) => document.getElementById(id);
+  const send = (msg) => window.chrome.webview.postMessage(msg);
+
+  function translate() {
+    for (const el of document.querySelectorAll("[data-t]")) el.textContent = t(el.dataset.t);
+    document.title = t("title");
+  }
+
+  function choose(key) {
+    send({ cmd: "setSettings", values: { search: key } });
+    send({ cmd: "closeTab" });
+  }
+
+  window.chrome.webview.addEventListener("message", (e) => {
+    const msg = e.data;
+    if (msg.themeVars) applyTheme(msg.themeVars);
+    if (msg.lang) { lang = msg.lang === "auto" ? sys : (WORDS[msg.lang] ? msg.lang : lang); translate(); }
+    if (msg.engines) {
+      // случайный порядок, как в экране выбора ЕС
+      const list = msg.engines.slice().sort(() => Math.random() - 0.5);
+      $("engines").replaceChildren(...list.map((e) => {
+        const b = document.createElement("button");
+        b.textContent = e.name;
+        b.onclick = () => choose(e.key);
+        return b;
+      }));
+    }
+  });
+  $("later").onclick = () => choose("google");
+
+  translate();
+  send({ cmd: "hello" });
+  send({ cmd: "settings" });
+</script>
+</body>
+</html>

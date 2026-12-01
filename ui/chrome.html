@@ -1,0 +1,2115 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  :root {
+    --sky: #0e1322;
+    --sky-2: #182038;
+    --sky-3: #222b47;
+    --line: #26304d;
+    --text: #e6e9f2;
+    --dim: #8a93ad;
+    --dawn: #f2a65a;
+    --rail: #0a0e1a; --field: var(--sky); --font: "Segoe UI", sans-serif; --radius: 8px;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body {
+    margin: 0; height: 100%; overflow: hidden;
+    background: var(--sky); color: var(--text);
+    font: 13px "Segoe UI", sans-serif;
+    user-select: none;
+  }
+  /* ширина левой панели: та же, что RAIL_WIDTH в browser.rs */
+  :root { --rail-w: 40px; }
+  body { display: flex; flex-direction: column; padding-left: var(--rail-w); }
+  /* боковая панель слева на всю высоту окна (как у Opera GX) */
+  #rail {
+    position: fixed; left: 0; top: 0; bottom: 0; width: var(--rail-w); z-index: 5;
+    display: flex; flex-direction: column; align-items: center; gap: 5px; padding: 7px 0 8px;
+    background: var(--rail); box-shadow: inset -1px 0 var(--line);
+  }
+  #logo { width: 24px; height: 24px; border-radius: 6px; margin-bottom: 5px; app-region: drag; }
+  #spaces { display: flex; flex-direction: column; align-items: center; gap: 5px; }
+  .space {
+    position: relative; width: 30px; height: 30px; border-radius: 8px;
+    background: color-mix(in srgb, var(--c) 16%, transparent); color: var(--c);
+  }
+  .space svg { width: 16px; height: 16px; }
+  .space:hover:not(:disabled) { background: color-mix(in srgb, var(--c) 30%, transparent); }
+  .space.on { box-shadow: inset 0 0 0 2px var(--c); }
+  .space.on::before {
+    content: ""; position: absolute; left: -5px; top: 8px; bottom: 8px; width: 3px;
+    border-radius: 0 3px 3px 0; background: var(--c);
+  }
+  #spaceAdd { width: 30px; height: 30px; border: 1px dashed var(--line); border-radius: 8px; color: var(--dim); }
+  #rail .grow { flex: 1; }
+  #rail .tool { width: 30px; height: 30px; color: var(--dim); }
+  #rail .tool:hover { color: var(--text); }
+  #rail svg { width: 16px; height: 16px; }
+  #tabmenu .field { display: flex; align-items: center; gap: 8px; padding: 4px 14px; color: var(--dim); font-size: 12px; }
+  #tabmenu .field span { flex: 1; }
+  #tabmenu .field input { width: 64px; margin: 0; height: 26px; }
+  #tabmenu .item.danger span { color: #e5484d; }
+  /* окно пространства: имя, значок, цвет, сон */
+  #tabmenu .icons { display: grid; grid-template-columns: repeat(6, 1fr); gap: 4px; padding: 2px 12px 8px; }
+  #tabmenu .icons button { height: 34px; border-radius: 8px; color: var(--dim); }
+  #tabmenu .icons button.on { color: var(--c); background: color-mix(in srgb, var(--c) 18%, transparent); box-shadow: inset 0 0 0 1px var(--c); }
+  #tabmenu .icons svg { width: 18px; height: 18px; }
+  #tabmenu .spacebtns { display: flex; gap: 6px; justify-content: flex-end; padding: 8px 12px 4px; }
+  #tabmenu .spacebtns button { height: 30px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--sky); font: 13px "Segoe UI", sans-serif; }
+  #tabmenu .spacebtns .main { background: var(--dawn); border-color: var(--dawn); color: #1a1206; font-weight: 600; }
+  #tabmenu .spacebtns .danger { color: #e5484d; margin-right: auto; }
+  #zoomBubble {
+    position: absolute; display: flex; align-items: center; gap: 10px; padding: 8px 10px 8px 14px;
+    background: var(--sky-2); border: 1px solid var(--line); border-radius: 10px; font: 13px "Segoe UI", sans-serif;
+  }
+  #zoomBubble[hidden] { display: none; }
+  #zoomBubble button { height: 26px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--sky); font: 12px "Segoe UI", sans-serif; }
+  .mark.more { padding: 0 6px; color: var(--dim); font: 600 13px "Segoe UI", sans-serif; }
+  button {
+    padding: 0; display: grid; place-items: center;
+    background: none; border: 0; border-radius: 6px;
+    color: var(--text); cursor: pointer;
+  }
+  button:hover:not(:disabled) { background: var(--sky-3); }
+  button:disabled { color: var(--line); cursor: default; }
+  svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+
+  /* вкладки */
+  .strip { height: 30px; display: flex; align-items: flex-end; gap: 2px; padding: 0 0 0 6px; app-region: drag; }
+  .strip .tab, .strip button, .strip .gchip, #private { app-region: no-drag; }
+  /* кнопки окна: своя рамка без системного заголовка */
+  .wbtns { display: flex; align-self: flex-start; margin-left: auto; app-region: no-drag; }
+  .wbtns button { width: 46px; height: 28px; border-radius: 0; color: var(--dim); }
+  .wbtns button:hover:not(:disabled) { background: var(--sky-3); color: var(--text); }
+  .wbtns #wClose:hover { background: #c42b1c; color: #fff; }
+  .wbtns svg { width: 12px; height: 12px; stroke-width: 1.2; stroke-linecap: square; stroke-linejoin: miter; }
+  body.full .wbtns { display: none; }
+  body.private .wbtns { margin-left: 0; }
+  #tabs { position: relative; display: flex; gap: 4px; min-width: 0; flex: 0 1 auto; overflow: hidden; height: 26px; }
+  /* куда встанет перетаскиваемая вкладка: светящаяся черта, сама вкладка стоит на месте */
+  #tabDrop { position: absolute; top: 3px; bottom: 3px; width: 3px; border-radius: 2px; background: var(--dawn); box-shadow: 0 0 8px var(--dawn); pointer-events: none; z-index: 2; }
+  .tab {
+    flex: 0 1 190px; min-width: 36px; height: 26px; font-size: 12px;
+    display: flex; align-items: center; gap: 6px; padding: 0 6px 0 10px;
+    border-radius: 8px 8px 0 0; color: var(--dim); cursor: default;
+  }
+  .tab:hover { background: var(--sky-2); }
+  body.max #tabs, body.max .tab { height: 30px; }
+  body.max .tab { border-radius: 0 0 0 0; }
+  .tab.active { background: var(--sky-2); color: var(--text); box-shadow: inset 0 -2px var(--dawn); }
+  .tab.asleep .title { opacity: .6; }
+  .tab.dragging { opacity: .7; }
+  .tab.out { opacity: .35; }
+  .icon { width: 16px; height: 16px; flex: none; display: grid; place-items: center; }
+  .icon img { width: 16px; height: 16px; }
+  .icon .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--dim); }
+  .spin {
+    width: 14px; height: 14px; border-radius: 50%;
+    border: 2px solid var(--line); border-top-color: var(--dawn);
+    animation: spin .8s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .title { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .tab .audio, .tab .close { width: 20px; height: 20px; flex: none; }
+  .tab .audio svg, .tab .close svg { width: 12px; height: 12px; }
+  .tab:not(.active):not(:hover) .close { visibility: hidden; }
+  .tab.narrow .title, .tab.narrow .close { display: none; }
+  /* закреплённые и группы */
+  .tab.pinned { flex: 0 0 40px; min-width: 40px; padding: 0; justify-content: center; }
+  .tab.pinned .title, .tab.pinned .close { display: none; }
+  .tab.grouped { box-shadow: inset 0 -2px 0 var(--g); }
+  .tab.grouped.active { box-shadow: inset 0 -2px var(--dawn); }
+  .tab.collapsed { display: none; }
+  .gchip {
+    flex: none; height: 22px; max-width: 140px; margin: 0 2px 5px; padding: 0 8px;
+    display: flex; align-items: center; gap: 6px; border-radius: 6px; cursor: default;
+    background: color-mix(in srgb, var(--g) 22%, transparent); color: var(--text);
+    font: 600 12px Bahnschrift, "Segoe UI", sans-serif; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .gchip::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--g); flex: none; }
+  .gchip.empty { padding: 0 6px; }
+  .gchip.shut { opacity: .8; }
+  .gchip span { overflow: hidden; text-overflow: ellipsis; }
+  #tabmenu {
+    position: absolute; width: 260px; padding: 6px 0;
+    background: var(--sky-2); border: 1px solid var(--line); border-radius: 10px; outline: none;
+  }
+  #tabmenu[hidden] { display: none; }
+  #tabmenu input {
+    display: block; width: calc(100% - 24px); margin: 6px 12px 8px; height: 30px; padding: 0 10px;
+    border-radius: 8px; border: 1px solid var(--line); background: var(--sky); color: var(--text);
+    font: 13px "Segoe UI", sans-serif; outline: none;
+  }
+  #tabmenu input:focus { border-color: var(--dawn); }
+  .colors { display: flex; gap: 8px; padding: 2px 14px 8px; }
+  .colors button { width: 18px; height: 18px; border-radius: 50%; background: var(--g); }
+  .colors button.on { box-shadow: 0 0 0 2px var(--sky-2), 0 0 0 4px var(--g); }
+  .colors button:hover:not(:disabled) { background: var(--g); filter: brightness(1.2); }
+  #new { width: 24px; height: 24px; margin-bottom: 1px; flex: none; }
+  /* приватное окно: свой знак и холоднее рассвет */
+  #private { display: none; align-items: center; gap: 6px; margin: 0 4px 6px auto; padding: 0 10px; height: 24px; border-radius: 12px; background: #2a2350; color: #c7b8ff; font: 600 12px Bahnschrift, "Segoe UI", sans-serif; flex: none; }
+  #private svg { width: 14px; height: 14px; }
+  body.private #private { display: flex; }
+  body.private .bar, body.private .tab.active, body.private .tab:hover { background: #1d1838; }
+  #new svg { width: 16px; height: 16px; }
+
+  /* адресная строка */
+  .bar {
+    height: 34px; display: flex; align-items: center; gap: 2px; padding: 0 8px;
+    background: var(--sky-2); border-bottom: 1px solid var(--line);
+  }
+  .bar button { width: 24px; height: 24px; }
+  .bar button svg { width: 15px; height: 15px; }
+  #address {
+    flex: 1; min-width: 0; height: 26px; margin: 0 4px 0 10px; padding: 0 12px;
+    background: var(--field); color: var(--text);
+    border: 1px solid transparent; border-radius: calc(var(--radius) + 6px);
+    font: 13.5px "Segoe UI", sans-serif; outline: none;
+    transition: border-color .2s, background .2s;
+  }
+  #address:focus { border-color: var(--line); background: #0b101d; }
+  #address::placeholder { color: var(--dim); }
+
+  #install {
+    width: auto; height: 28px; padding: 0 12px; margin-left: 4px; border-radius: 14px;
+    background: var(--dawn); color: #1a1208; font: 600 13px "Segoe UI", sans-serif; white-space: nowrap;
+  }
+  #install:hover:not(:disabled) { background: #ffb873; }
+  #install:disabled { background: var(--sky-3); color: var(--dim); }
+  #exts { display: flex; gap: 2px; margin-left: 2px; }
+  #exts button { width: 24px; height: 24px; }
+  #exts img { width: 15px; height: 15px; }
+  #exts b { font: 600 12px Bahnschrift, sans-serif; color: var(--dim); }
+  #star { width: 30px; height: 30px; margin-left: 2px; }
+  #star svg { width: 18px; height: 18px; }
+  #star.on { color: var(--dawn); }
+  /* защищённость соединения слева от адреса */
+  #site { display: flex; align-items: center; gap: 5px; height: 26px; padding: 0 8px; margin-right: -4px; border-radius: 13px; color: var(--dim); font: 12px "Segoe UI", sans-serif; white-space: nowrap; flex: none; }
+  #site[hidden] { display: none; }
+  #site svg { width: 14px; height: 14px; }
+  #site.open { background: var(--sky-3); }
+  /* загрузки */
+  #dl { position: relative; }
+  #dl[hidden] { display: none; }
+  #dl.busy::before {
+    content: ""; position: absolute; inset: 3px; border-radius: 50%;
+    background: conic-gradient(var(--dawn) calc(var(--p) * 1turn), var(--line) 0);
+    -webkit-mask: radial-gradient(circle, transparent 10px, #000 11px);
+  }
+  #tabmenu .dlrow { display: flex; align-items: center; gap: 8px; padding: 6px 8px 6px 14px; min-height: 48px; cursor: default; }
+  #tabmenu .dlrow:hover { background: var(--sky-3); }
+  #tabmenu .dlrow .what { flex: 1; min-width: 0; }
+  #tabmenu .dlrow .name { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  #tabmenu .dlrow .name.gone { text-decoration: line-through; color: var(--dim); }
+  #tabmenu .dlrow .sub { color: var(--dim); font-size: 12px; margin-top: 2px; }
+  #tabmenu .dlrow .bar2 { height: 3px; border-radius: 2px; background: var(--line); margin-top: 5px; overflow: hidden; }
+  #tabmenu .dlrow .bar2 i { display: block; height: 100%; background: var(--dawn); }
+  #tabmenu .dlrow button { width: 26px; height: 26px; flex: none; }
+  #tabmenu .dlrow button svg { width: 14px; height: 14px; }
+  #tabmenu .dlempty { color: var(--dim); padding: 10px 14px; }
+  #star.on svg { fill: var(--dawn); }
+
+  /* панель закладок */
+  /* закладки — язычок от кнопки «обновить» до значков справа: плавные изгибы от строки адреса,
+     слева и справа от него окно панели вырезано (`marksShape`) — там видна страница */
+  .marks {
+    position: relative; height: 26px; display: flex; align-items: center; gap: 2px; padding: 0 8px;
+    margin-top: -1px; background: var(--sky-2); border-radius: 0 0 10px 10px;
+  }
+  .marks::before, .marks::after { content: ""; position: absolute; top: 0; width: 22px; height: 10px; pointer-events: none; }
+  .marks::before { left: -22px; background: radial-gradient(22px 10px at 0 100%, transparent 96%, var(--sky-2) 100%); }
+  .marks::after { right: -22px; background: radial-gradient(22px 10px at 100% 100%, transparent 96%, var(--sky-2) 100%); }
+  #menu, #tabmenu, #findbar, #ask, #pwask, #pwpick, #bmcard, #suggest, #zoomBubble { z-index: 20; }
+  body.private .marks { background: #1d1838; }
+  body.private .marks::before { background: radial-gradient(22px 10px at 0 100%, transparent 96%, #1d1838 100%); }
+  body.private .marks::after { background: radial-gradient(22px 10px at 100% 100%, transparent 96%, #1d1838 100%); }
+  .mark {
+    height: 20px; max-width: 150px; flex: none; display: flex; align-items: center; gap: 6px;
+    padding: 0 8px; border-radius: 6px; color: var(--text); cursor: default; font-size: 12px;
+  }
+  .mark:hover { background: var(--sky-3); }
+  .mark b {
+    width: 16px; height: 16px; flex: none; display: grid; place-items: center;
+    border-radius: 4px; background: var(--sky-3); color: var(--dim); font: 600 10px Bahnschrift, sans-serif;
+  }
+  .mark span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .mark img { width: 14px; height: 14px; flex: none; object-fit: contain; }
+  .mark.dragging { opacity: .6; }
+  .mark.folder svg { width: 16px; height: 16px; flex: none; color: var(--dim); }
+  #tabmenu { max-height: 70vh; overflow-y: auto; }
+  #tabmenu .item b {
+    width: 16px; height: 16px; flex: none; display: grid; place-items: center;
+    border-radius: 4px; background: var(--sky-3); color: var(--dim); font: 600 10px Bahnschrift, sans-serif;
+  }
+  #tabmenu .item span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .row.star svg { color: var(--dawn); }
+
+  /* поиск по странице */
+  #findbar {
+    position: absolute; right: 8px; width: 360px; height: 44px; padding: 0 6px 0 8px;
+    display: flex; align-items: center; gap: 4px;
+    background: var(--sky-2); border: 1px solid var(--line); border-radius: 10px;
+  }
+  #findbar[hidden] { display: none; }
+  #findText {
+    flex: 1; min-width: 0; height: 30px; padding: 0 10px; border-radius: 8px;
+    border: 1px solid transparent; background: var(--sky); color: var(--text); font: 14px "Segoe UI", sans-serif; outline: none;
+  }
+  #findText:focus { border-color: var(--dawn); }
+  #findCount { color: var(--dim); font: 12px Bahnschrift, "Segoe UI", sans-serif; min-width: 44px; text-align: center; }
+  #findbar button { width: 28px; height: 28px; }
+  #findbar svg { width: 16px; height: 16px; }
+
+  /* меню */
+  #more { width: 30px; height: 30px; }
+  #more svg { width: 18px; height: 18px; stroke-width: 3; }
+  #menu {
+    position: absolute; right: 8px; width: 280px; padding: 6px 0;
+    background: var(--sky-2); border: 1px solid var(--line); border-radius: 10px;
+  }
+  .item { height: 32px; display: flex; align-items: center; padding: 0 14px; gap: 10px; cursor: default; }
+  .item:hover { background: var(--sky-3); }
+  .item span { flex: 1; }
+  .item kbd { color: var(--dim); font: 12px Bahnschrift, "Segoe UI", sans-serif; }
+  .sep { height: 1px; background: var(--line); margin: 6px 0; }
+
+  /* подсказки адресной строки */
+  /* под самой строкой адреса и её ширины: страница рядом остаётся видна */
+  #suggest {
+    position: absolute; left: 0; top: 76px; min-width: 320px;
+    background: var(--sky-2); border: 1px solid var(--line); border-top: none;
+    border-radius: 0 0 10px 10px; box-shadow: 0 10px 24px rgba(0, 0, 0, .35);
+    padding: 4px 0;
+  }
+  .row {
+    height: 32px; display: flex; align-items: center; gap: 10px;
+    padding: 0 14px 0 12px; cursor: default; white-space: nowrap; overflow: hidden;
+  }
+  .row.sel { background: var(--sky-3); }
+  .row svg { width: 16px; height: 16px; flex: none; color: var(--dim); }
+  .row .main { overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; }
+  .row .sub { color: var(--dim); overflow: hidden; text-overflow: ellipsis; flex: 1 1 0; min-width: 0; }
+
+  /* вопрос сайта о разрешении */
+  #ask {
+    position: absolute; width: 340px; padding: 14px 16px 12px;
+    background: var(--sky-2); border: 1px solid var(--line); border-radius: 10px;
+  }
+  #ask[hidden] { display: none; }
+  #askWho { font: 600 14px Bahnschrift, "Segoe UI", sans-serif; overflow-wrap: anywhere; padding-right: 22px; }
+  #askWhat { color: var(--dim); margin: 6px 0 12px; line-height: 1.4; }
+  #askClose { position: absolute; right: 8px; top: 8px; width: 24px; height: 24px; }
+  #askClose svg { width: 14px; height: 14px; }
+  .askButtons { display: flex; justify-content: flex-end; gap: 8px; }
+  .askButtons button { height: 30px; padding: 0 14px; border: 1px solid var(--line); border-radius: 8px; font: 13px "Segoe UI", sans-serif; }
+  #askAllow, #pwYes, #bmDone { border-color: var(--dawn); color: var(--dawn); }
+  /* карточка закладки под звездой */
+  #bmcard {
+    position: absolute; width: 320px; padding: 14px 16px 12px; outline: none;
+    background: var(--sky-2); border: 1px solid var(--line); border-radius: 10px;
+  }
+  #bmcard[hidden] { display: none; }
+  #bmHead { font: 600 14px Bahnschrift, "Segoe UI", sans-serif; margin-bottom: 10px; }
+  #bmcard label { display: block; color: var(--dim); font-size: 12px; margin: 8px 0 4px; }
+  #bmcard input {
+    width: 100%; height: 30px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--line);
+    background: var(--sky); color: var(--text); font: 13px "Segoe UI", sans-serif; outline: none;
+  }
+  #bmcard input:focus { border-color: var(--dawn); }
+  #bmcard .askButtons { margin-top: 12px; }
+  /* пароли */
+  #pwask {
+    position: absolute; width: 340px; padding: 14px 16px 12px;
+    background: var(--sky-2); border: 1px solid var(--line); border-radius: 10px;
+  }
+  #pwask[hidden], #pwpick[hidden] { display: none; }
+  #pwWho { font: 600 14px Bahnschrift, "Segoe UI", sans-serif; overflow-wrap: anywhere; padding-right: 22px; }
+  #pwUser { color: var(--dim); margin: 6px 0 12px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  #pwClose { position: absolute; right: 8px; top: 8px; width: 24px; height: 24px; }
+  #pwClose svg { width: 14px; height: 14px; }
+  #pwpick {
+    position: absolute; min-width: 220px; max-width: 420px; padding: 4px 0;
+    background: var(--sky-2); border: 1px solid var(--line); border-radius: 8px;
+  }
+  #pwpick .head { color: var(--dim); font-size: 11px; padding: 4px 12px 2px; }
+  #pwpick .item svg { width: 14px; height: 14px; color: var(--dim); flex: none; }
+  #address:focus { border-color: var(--dawn); }
+  /* светлая тема — последней: перебивает и цвета, заданные выше напрямую */
+  @media (prefers-color-scheme: light) {
+    :root {
+      --sky: #f3f5fa; --sky-2: #ffffff; --sky-3: #e7ebf3; --line: #d5dbe7;
+      --text: #1b2233; --dim: #5d6882; --dawn: #d9822b; color-scheme: light;
+    }
+    :root { --rail: #e9edf5; }
+    #address:focus { background: #fff; }
+    .tab.active { background: var(--sky-2); }
+  }
+  /* формы вкладок по теме */
+  html[data-tab] .tab.active { box-shadow: none; }
+  html[data-tab=lift] .tab { border-radius: var(--radius) var(--radius) 0 0; }
+  html[data-tab=line] .tab.active { background: transparent; box-shadow: inset 0 -2px var(--dawn); }
+  html[data-tab=line] .tab:hover { background: color-mix(in srgb, var(--sky-2) 60%, transparent); }
+  html[data-tab=pill] .strip { align-items: center; }
+  html[data-tab=pill] .tab { border-radius: 999px; height: 22px; }
+  html[data-tab=pill] .tab.active { box-shadow: inset 0 0 0 1px var(--line); }
+  html[data-tab=notch] .tab { border-radius: 0; clip-path: polygon(9px 0, 100% 0, calc(100% - 9px) 100%, 0 100%); padding-left: 14px; }
+  html[data-tab=notch] .tab.active { background: var(--dawn); color: var(--sky); }
+  html[data-tab=block] #tabs { gap: 0; }
+  html[data-tab=block] .tab { border-radius: 0; border-right: 1px solid var(--line); }
+  html[data-tab=mark] .tab { border-radius: 0 var(--radius) 0 0; }
+  html[data-tab=mark] .tab.active { background: color-mix(in srgb, var(--dawn) 14%, var(--sky-2)); box-shadow: inset 3px 0 var(--dawn); }
+  .space, #spaceAdd, #rail .tool { border-radius: calc(var(--radius) + 2px); }
+  .marks { border-radius: 0 0 var(--radius) var(--radius); }
+  /* тема: шрифт и скругление */
+  body, button, input, select, textarea, h1, h2 { font-family: var(--font); }
+</style>
+</head>
+<body>
+<aside id="rail">
+  <img id="logo" src="{{LOGO}}" alt="">
+  <div id="spaces"></div>
+  <button id="spaceAdd"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
+  <div class="grow"></div>
+  <button class="tool" id="railHistory"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/></svg></button>
+  <button class="tool" id="railSettings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
+</aside>
+<div class="strip">
+  <div id="tabs"></div>
+  <button id="new" data-tip="newTab">
+    <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+  </button>
+  <div id="private"><svg viewBox="0 0 24 24"><path d="M3 10h18M6 10l2-5h8l2 5"/><circle cx="7.5" cy="15" r="2.5"/><circle cx="16.5" cy="15" r="2.5"/><path d="M10 15h4"/></svg><span id="privateText"></span></div>
+  <div class="wbtns">
+    <button id="wMin"><svg viewBox="0 0 12 12"><path d="M1 6h10"/></svg></button>
+    <button id="wMax"><svg id="icon-max" viewBox="0 0 12 12"><rect x="1.5" y="1.5" width="9" height="9"/></svg><svg id="icon-restore" viewBox="0 0 12 12" hidden><rect x="1.5" y="3.5" width="7" height="7"/><path d="M3.5 3.5V1.5h7v7h-2"/></svg></button>
+    <button id="wClose"><svg viewBox="0 0 12 12"><path d="M1.5 1.5l9 9M10.5 1.5l-9 9"/></svg></button>
+  </div>
+</div>
+<div class="bar">
+  <button id="back" data-tip="back" disabled>
+    <svg viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></svg>
+  </button>
+  <button id="forward" data-tip="forward" disabled>
+    <svg viewBox="0 0 24 24"><path d="M9 18l6-6-6-6"/></svg>
+  </button>
+  <button id="reload" data-tip="reload">
+    <svg id="icon-reload" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.7M20 4v5h-5"/></svg>
+    <svg id="icon-stop" viewBox="0 0 24 24" hidden><path d="M6 6l12 12M18 6L6 18"/></svg>
+  </button>
+  <span id="site" hidden></span>
+  <input id="address" spellcheck="false" autocomplete="off" data-ph="address">
+  <button id="install" hidden></button>
+  <div id="exts"></div>
+  <button id="extBtn" data-tip="extTip" hidden>
+    <svg viewBox="0 0 24 24"><path d="M10 4a2 2 0 0 1 4 0v2h4a1 1 0 0 1 1 1v4h-2a2 2 0 0 0 0 4h2v4a1 1 0 0 1-1 1h-4v-2a2 2 0 0 0-4 0v2H6a1 1 0 0 1-1-1v-4h2a2 2 0 0 0 0-4H5V7a1 1 0 0 1 1-1h4z"/></svg>
+  </button>
+  <button id="star" data-tip="bookmark">
+    <svg viewBox="0 0 24 24"><path d="M12 3l2.8 5.7 6.2.9-4.5 4.4 1.1 6.2L12 17.3 6.4 20.2l1.1-6.2L3 9.6l6.2-.9z"/></svg>
+  </button>
+  <button id="findBtn" data-tip="findTip">
+    <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>
+  </button>
+  <button id="translatorBtn" data-tip="translatorTip">
+    <svg viewBox="0 0 24 24"><path d="M4 5h9M8.5 3v2M6 5c1 4 4 7 7 8M11 5c-1 4-4 7-7 8M13 21l4-9 4 9M14.5 18h5"/></svg>
+  </button>
+  <button id="printBtn" data-tip="printTip">
+    <svg viewBox="0 0 24 24"><path d="M7 9V3h10v6M7 17H4v-6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v6h-3"/><rect x="7" y="14" width="10" height="7"/></svg>
+  </button>
+  <button id="dl" data-tip="downloads">
+    <svg viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 19h14"/></svg>
+  </button>
+  <button id="more" data-tip="menu">
+    <svg viewBox="0 0 24 24"><circle cx="12" cy="5" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="12" cy="19" r="1"/></svg>
+  </button>
+</div>
+<div id="zoomBubble" hidden><span id="zoomText"></span><button id="zoomReset"></button></div>
+<div id="menu" hidden></div>
+<div id="tabmenu" tabindex="-1" hidden></div>
+<div id="pwask" hidden>
+  <div id="pwWho"></div>
+  <div id="pwUser"></div>
+  <div class="askButtons"><button id="pwNever"></button><button id="pwYes"></button></div>
+  <button id="pwClose"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+</div>
+<div id="pwpick" hidden></div>
+<div id="bmcard" tabindex="-1" hidden>
+  <div id="bmHead"></div>
+  <label for="bmTitle" id="bmTitleLabel"></label>
+  <input id="bmTitle" spellcheck="false">
+  <label for="bmFolder" id="bmFolderLabel"></label>
+  <input id="bmFolder" list="bmFolders" spellcheck="false">
+  <datalist id="bmFolders"></datalist>
+  <div class="askButtons"><button id="bmRemove"></button><button id="bmDone"></button></div>
+</div>
+<div id="findbar" hidden>
+  <input id="findText" spellcheck="false" autocomplete="off" data-ph="findPh">
+  <span id="findCount"></span>
+  <button id="findPrev" data-tip="findPrev"><svg viewBox="0 0 24 24"><path d="M6 15l6-6 6 6"/></svg></button>
+  <button id="findNext" data-tip="findNext"><svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></button>
+  <button id="findClose" data-tip="findClose"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+</div>
+<div id="marks" class="marks" hidden></div>
+<div id="suggest" hidden></div>
+<div id="ask" hidden>
+  <div id="askWho"></div>
+  <div id="askWhat"></div>
+  <div class="askButtons"><button id="askDeny"></button><button id="askAllow"></button></div>
+  <button id="askClose"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+</div>
+<script>
+  // ширина левой панели из CSS (`--rail-w`), чтобы язычок закладок вставал под адресом
+  const RAIL_W = parseInt(getComputedStyle(document.documentElement).getPropertyValue("--rail-w"), 10) || 40;
+  // тема: цвета, шрифт и скругление приходят от браузера (тёмная и светлая — по prefers-color-scheme)
+  let themeVars = null;
+  const THEME_KEYS = { sky: "--sky", sky2: "--sky-2", sky3: "--sky-3", line: "--line", text: "--text", dim: "--dim",
+    accent: "--dawn", rail: "--rail", field: "--field", font: "--font", radius: "--radius" };
+  function applyTheme(next) {
+    if (next) themeVars = next;
+    if (!themeVars) return;
+    const light = matchMedia("(prefers-color-scheme: light)").matches;
+    const v = themeVars[light ? "light" : "dark"] || {};
+    const st = document.documentElement.style;
+    for (const [k, css] of Object.entries(THEME_KEYS)) {
+      if (v[k] === undefined) { st.removeProperty(css); continue; }
+      const value = k === "radius" ? v[k] + "px"
+        : k === "font" ? v[k].split(",").map((f) => '"' + f.trim() + '"').join(", ") + ', "Segoe UI", sans-serif'
+        : v[k];
+      st.setProperty(css, value);
+    }
+    document.documentElement.dataset.tab = v.tab || "";
+  }
+  matchMedia("(prefers-color-scheme: light)").addEventListener("change", () => applyTheme());
+
+  const WORDS = {
+    ru: {
+      back: "Назад",
+      forward: "Вперёд",
+      reload: "Обновить",
+      stop: "Остановить",
+      address: "Введите адрес или запрос",
+      newTab: "Новая вкладка",
+      closeTab: "Закрыть вкладку",
+      mute: "Выключить звук вкладки",
+      unmute: "Включить звук вкладки",
+      asleep: "Вкладка спит и не тратит процессор",
+      search: "Поиск",
+      bookmark: "Добавить в закладки (Ctrl+D)",
+      menu: "Меню",
+      findTip: "Поиск (Ctrl+F)",
+      zoomNow: "Масштаб {p} %",
+      zoomReset: "Сбросить",
+      extTip: "Расширения",
+      extPin: "Закрепить на панели",
+      extUnpin: "Открепить от панели",
+      extOptions: "Параметры",
+      extStore: "Страница в магазине",
+      extOff: "Отключить",
+      extRemove: "Удалить",
+      extRemoveSure: "Нажми ещё раз, чтобы удалить",
+      translatorTip: "Переводчик (Ctrl+O)",
+      printTip: "Печать (Ctrl+P)",
+      mNewTab: "Новая вкладка",
+      bmAdded: "Закладка добавлена",
+      bmEdit: "Изменить закладку",
+      bmName: "Название",
+      bmFolder: "Папка (пусто — прямо на панели)",
+      bmRemove: "Удалить",
+      bmDone: "Готово",
+      siteSecure: "Подключение защищено",
+      siteOpen: "Не защищено",
+      siteOpenTip: "Подключение не защищено: не вводите здесь пароли и данные карт",
+      siteFile: "Файл на этом компьютере",
+      siteOwn: "Страница Vervalivo",
+      switchTab: "перейти на вкладку",
+      mPasswords: "Пароли",
+      mTranslate: "Перевести страницу",
+      mTranslator: "Переводчик",
+      pwSaveFor: "Сохранить пароль для {o}?",
+      pwSave: "Сохранить",
+      pwNever: "Никогда для сайта",
+      pwNoName: "без имени",
+      pwHead: "Пароли Vervalivo",
+      downloads: "Загрузки (Ctrl+J)",
+      dlPause: "Пауза",
+      dlResume: "Продолжить",
+      dlCancel: "Отменить",
+      dlFolder: "Показать в папке",
+      dlRemove: "Убрать из списка",
+      dlClear: "Очистить список",
+      dlNone: "Загрузок нет",
+      dlDone: "Готово",
+      dlFailed: "Не скачалось",
+      dlCancelled: "Отменено",
+      dlPaused: "Пауза",
+      dlGone: "Файл удалён",
+      dlOf: "{a} из {b}",
+      tmPin: "Закрепить",
+      tmUnpin: "Открепить",
+      tmNewGroup: "Добавить в новую группу",
+      tmUngroup: "Убрать из группы",
+      tmDuplicate: "Дублировать",
+      tmNewWindow: "Переместить в новое окно",
+      tmClose: "Закрыть",
+      tmCloseOthers: "Закрыть другие вкладки",
+      tmCloseRight: "Закрыть вкладки справа",
+      gmName: "Название группы",
+      gmUngroup: "Разгруппировать",
+      gmClose: "Закрыть группу",
+      gmShow: "Свернуть или развернуть",
+      mNewWindow: "Новое окно",
+      wMin: "Свернуть",
+      wMax: "Развернуть",
+      wRestore: "Восстановить",
+      wClose: "Закрыть",
+      mPrivateWindow: "Новое приватное окно",
+      spaceMain: "Основное",
+      spaceNew: "Пространство {n}",
+      spaceAddTip: "Новое пространство",
+      spaceName: "Название пространства",
+      spaceSleep: "Сон через, мин",
+      spaceDiscard: "Выгрузка через, мин (0 — никогда)",
+      spaceRemove: "Удалить",
+      spaceRemoveSure: "Точно? Вкладки закроются",
+      spaceNewTitle: "Новое пространство",
+      spaceCreate: "Создать",
+      spaceSave: "Сохранить",
+      spaceCancel: "Отмена",
+      moreMarks: "Остальные закладки",
+      railHistory: "История (Ctrl+H)",
+      railSettings: "Настройки",
+      prMain: "Основной",
+      prNew: "Новый профиль: имя и Enter",
+      prHint: "Профиль — свои вкладки, история, пароли и расширения",
+      privateBadge: "Приватное",
+      privateTip: "Приватное окно: история, cookie и данные сайтов не сохраняются после закрытия",
+      mHistory: "История",
+      mBookmarks: "Закладки",
+      mDownloads: "Загрузки",
+      mPrint: "Печать",
+      mSave: "Сохранить страницу как…",
+      mSource: "Исходный код страницы",
+      mFind: "Найти на странице",
+      mFullscreen: "Во весь экран",
+      mDevtools: "Инструменты разработчика",
+      mSettings: "Настройки",
+      findPh: "Найти на странице",
+      install: "Установить в Vervalivo",
+      installing: "Устанавливается…",
+      installed: "Установлено",
+      installFail: "Не установилось",
+      findPrev: "Предыдущее (Shift+Enter)",
+      findNext: "Следующее (Enter)",
+      findClose: "Закрыть (Esc)",
+      unbookmark: "Убрать из закладок (Ctrl+D)",
+      askWants: "{o} просит доступ",
+      askAllow: "Разрешить",
+      askDeny: "Запретить",
+      askClose: "Не сейчас",
+      perm_mic: "микрофон",
+      perm_camera: "камера",
+      perm_location: "ваше местоположение",
+      perm_notifications: "уведомления",
+      perm_sensors: "датчики движения",
+      perm_clipboard: "чтение буфера обмена",
+      perm_downloads: "скачивание нескольких файлов",
+      perm_files: "изменение файлов на компьютере",
+      perm_autoplay: "автозапуск видео со звуком",
+      perm_fonts: "шрифты компьютера",
+      perm_midi: "MIDI-устройства",
+      perm_windows: "окна на всех экранах",
+      perm_other: "особое разрешение",
+    },
+    en: {
+      back: "Back",
+      forward: "Forward",
+      reload: "Reload",
+      stop: "Stop",
+      address: "Enter an address or search",
+      newTab: "New tab",
+      closeTab: "Close tab",
+      mute: "Mute tab",
+      unmute: "Unmute tab",
+      asleep: "This tab is asleep and uses no CPU",
+      search: "Search",
+      bookmark: "Bookmark this page (Ctrl+D)",
+      menu: "Menu",
+      findTip: "Find (Ctrl+F)",
+      zoomNow: "Zoom {p} %",
+      zoomReset: "Reset",
+      extTip: "Extensions",
+      extPin: "Pin to toolbar",
+      extUnpin: "Unpin from toolbar",
+      extOptions: "Options",
+      extStore: "Store page",
+      extOff: "Turn off",
+      extRemove: "Remove",
+      extRemoveSure: "Click again to remove",
+      translatorTip: "Translator (Ctrl+O)",
+      printTip: "Print (Ctrl+P)",
+      mNewTab: "New tab",
+      bmAdded: "Bookmark added",
+      bmEdit: "Edit bookmark",
+      bmName: "Name",
+      bmFolder: "Folder (empty: right on the bar)",
+      bmRemove: "Remove",
+      bmDone: "Done",
+      siteSecure: "Connection is secure",
+      siteOpen: "Not secure",
+      siteOpenTip: "This connection is not secure: do not enter passwords or card details here",
+      siteFile: "A file on this computer",
+      siteOwn: "Vervalivo page",
+      switchTab: "switch to this tab",
+      mPasswords: "Passwords",
+      mTranslate: "Translate page",
+      mTranslator: "Translator",
+      pwSaveFor: "Save password for {o}?",
+      pwSave: "Save",
+      pwNever: "Never for this site",
+      pwNoName: "no username",
+      pwHead: "Vervalivo passwords",
+      downloads: "Downloads (Ctrl+J)",
+      dlPause: "Pause",
+      dlResume: "Resume",
+      dlCancel: "Cancel",
+      dlFolder: "Show in folder",
+      dlRemove: "Remove from list",
+      dlClear: "Clear list",
+      dlNone: "No downloads",
+      dlDone: "Done",
+      dlFailed: "Failed",
+      dlCancelled: "Cancelled",
+      dlPaused: "Paused",
+      dlGone: "File deleted",
+      dlOf: "{a} of {b}",
+      tmPin: "Pin",
+      tmUnpin: "Unpin",
+      tmNewGroup: "Add to new group",
+      tmUngroup: "Remove from group",
+      tmDuplicate: "Duplicate",
+      tmNewWindow: "Move to new window",
+      tmClose: "Close",
+      tmCloseOthers: "Close other tabs",
+      tmCloseRight: "Close tabs to the right",
+      gmName: "Group name",
+      gmUngroup: "Ungroup",
+      gmClose: "Close group",
+      gmShow: "Collapse or expand",
+      mNewWindow: "New window",
+      wMin: "Minimize",
+      wMax: "Maximize",
+      wRestore: "Restore",
+      wClose: "Close",
+      mPrivateWindow: "New private window",
+      spaceMain: "Main",
+      spaceNew: "Space {n}",
+      spaceAddTip: "New space",
+      spaceName: "Space name",
+      spaceSleep: "Sleep after, min",
+      spaceDiscard: "Unload after, min (0 = never)",
+      spaceRemove: "Delete",
+      spaceRemoveSure: "Sure? Tabs will close",
+      spaceNewTitle: "New space",
+      spaceCreate: "Create",
+      spaceSave: "Save",
+      spaceCancel: "Cancel",
+      moreMarks: "Other bookmarks",
+      railHistory: "History (Ctrl+H)",
+      railSettings: "Settings",
+      prMain: "Main",
+      prNew: "New profile: name and Enter",
+      prHint: "A profile has its own tabs, history, passwords and extensions",
+      privateBadge: "Private",
+      privateTip: "Private window: history, cookies and site data are not kept after closing",
+      mHistory: "History",
+      mBookmarks: "Bookmarks",
+      mDownloads: "Downloads",
+      mPrint: "Print",
+      mSave: "Save page as…",
+      mSource: "View page source",
+      mFind: "Find on page",
+      mFullscreen: "Full screen",
+      mDevtools: "Developer tools",
+      mSettings: "Settings",
+      findPh: "Find on page",
+      install: "Add to Vervalivo",
+      installing: "Installing…",
+      installed: "Installed",
+      installFail: "Install failed",
+      findPrev: "Previous (Shift+Enter)",
+      findNext: "Next (Enter)",
+      findClose: "Close (Esc)",
+      unbookmark: "Remove bookmark (Ctrl+D)",
+      askWants: "{o} asks for access",
+      askAllow: "Allow",
+      askDeny: "Block",
+      askClose: "Not now",
+      perm_mic: "microphone",
+      perm_camera: "camera",
+      perm_location: "your location",
+      perm_notifications: "notifications",
+      perm_sensors: "motion sensors",
+      perm_clipboard: "reading the clipboard",
+      perm_downloads: "downloading several files",
+      perm_files: "editing files on this computer",
+      perm_autoplay: "autoplay with sound",
+      perm_fonts: "fonts on this computer",
+      perm_midi: "MIDI devices",
+      perm_windows: "windows on all screens",
+      perm_other: "a special permission",
+    },
+  };
+  const sys = navigator.language.toLowerCase().startsWith("ru") ? "ru" : "en";
+  let lang = sys;
+  const t = (key) => WORDS[lang][key] ?? WORDS.en[key] ?? key;
+
+  const $ = (id) => document.getElementById(id);
+  const address = $("address");
+  const tabsEl = $("tabs");
+  const send = (msg) => window.chrome.webview.postMessage(msg);
+  let state = { tabs: [], active: 0, url: "", back: false, forward: false, loading: false };
+  let drag = null;
+
+  const SPEAKER = '<svg viewBox="0 0 24 24"><path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M17 9a4 4 0 0 1 0 6"/></svg>';
+  const MUTED = '<svg viewBox="0 0 24 24"><path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M17 9l5 6M22 9l-5 6"/></svg>';
+  const COLORS = {
+    dawn: "#f2a65a", red: "#e5484d", yellow: "#e8c95a", green: "#5ec27a", cyan: "#4fc1d6",
+    blue: "#5b8def", purple: "#9d7bea", pink: "#e679b8", grey: "#8a93ad",
+  };
+  const CROSS = '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>';
+
+  function shown(url) { return !url || url === "about:blank" || url.startsWith("vervalivo://newtab") ? "" : url; }
+
+  function tabTitle(tab) {
+    return tab.title || shown(tab.url) || t("newTab");
+  }
+
+  function renderTab(tab) {
+    const el = document.createElement("div");
+    const group = tab.group ? (state.groups || []).find((g) => g.id === tab.group) : null;
+    el.className = "tab" + (tab.id === state.active ? " active" : "") + (tab.asleep ? " asleep" : "")
+      + (tab.pinned ? " pinned" : "") + (group ? " grouped" : "") + (group && group.collapsed ? " collapsed" : "");
+    if (group) el.style.setProperty("--g", COLORS[group.color] || COLORS.grey);
+    el.dataset.id = tab.id;
+    el.title = tabTitle(tab) + (tab.asleep ? "\n" + t("asleep") : "");
+
+    const icon = document.createElement("div");
+    icon.className = "icon";
+    if (tab.loading) {
+      icon.innerHTML = '<div class="spin"></div>';
+    } else if (tab.favicon) {
+      const img = document.createElement("img");
+      img.src = tab.favicon;
+      img.onerror = () => { icon.innerHTML = '<div class="dot"></div>'; };
+      icon.append(img);
+    } else {
+      icon.innerHTML = '<div class="dot"></div>';
+    }
+    el.append(icon);
+
+    const title = document.createElement("div");
+    title.className = "title";
+    title.textContent = tabTitle(tab);
+    el.append(title);
+
+    if (tab.audio || tab.muted) {
+      const audio = document.createElement("button");
+      audio.className = "audio";
+      audio.innerHTML = tab.muted ? MUTED : SPEAKER;
+      audio.title = t(tab.muted ? "unmute" : "mute");
+      audio.onclick = (e) => { e.stopPropagation(); send({ cmd: "mute", id: tab.id }); };
+      el.append(audio);
+    }
+
+    const close = document.createElement("button");
+    close.className = "close";
+    close.innerHTML = CROSS;
+    close.title = t("closeTab");
+    close.onclick = (e) => { e.stopPropagation(); send({ cmd: "close", id: tab.id }); };
+    el.append(close);
+
+    el.addEventListener("pointerdown", (e) => {
+      if (e.button === 1) { e.preventDefault(); return; }
+      if (e.button !== 0 || e.target.closest("button")) return;
+      if (tab.id !== state.active) {
+        send({ cmd: "activate", id: tab.id, hold: true });
+        for (const c of tabsEl.children) c.classList.toggle("active", c === el);
+      }
+      drag = { id: tab.id, el, x: e.clientX, y: e.clientY, moved: false, out: false };
+      el.setPointerCapture(e.pointerId);
+    });
+    el.addEventListener("auxclick", (e) => {
+      if (e.button === 1) send({ cmd: "close", id: tab.id });
+    });
+    el.addEventListener("contextmenu", (e) => { e.preventDefault(); openTabMenu(tab, e.clientX, e.clientY); });
+    return el;
+  }
+
+  // ---------- группы и меню вкладки ----------
+  const tabMenuEl = $("tabmenu");
+
+  function renderChip(g) {
+    const el = document.createElement("div");
+    el.className = "gchip" + (g.name ? "" : " empty") + (g.collapsed ? " shut" : "");
+    el.style.setProperty("--g", COLORS[g.color] || COLORS.grey);
+    el.title = (g.name ? g.name + "\n" : "") + t("gmShow");
+    if (g.name) {
+      const name = document.createElement("span");
+      name.textContent = g.name;
+      el.append(name);
+    }
+    el.addEventListener("pointerdown", (e) => { if (e.button === 0) e.preventDefault(); });
+    el.addEventListener("click", () => send({ cmd: "group", group: g.id, action: "toggle" }));
+    el.addEventListener("contextmenu", (e) => { e.preventDefault(); openGroupMenu(g, e.clientX, e.clientY); });
+    return el;
+  }
+
+  function menuItem(label, onPick) {
+    const el = document.createElement("div");
+    el.className = "item";
+    const name = document.createElement("span");
+    name.textContent = label;
+    el.append(name);
+    // только левая кнопка: правой у строки бывает своё меню (расширения), а не тот же выбор
+    el.addEventListener("pointerdown", (e) => { if (e.button !== 0) return; e.preventDefault(); closeTabMenu(); onPick(); });
+    return el;
+  }
+
+  function sep() { const el = document.createElement("div"); el.className = "sep"; return el; }
+
+  function placeTabMenu(x, y) {
+    closeMenu();
+    delete tabMenuEl.dataset.folder;
+    delete tabMenuEl.dataset.downloads;
+    delete tabMenuEl.dataset.exts;
+    tabMenuEl.hidden = false;
+    const w = tabMenuEl.offsetWidth;
+    tabMenuEl.style.left = Math.max(4, Math.min(x, innerWidth - w - 4)) + "px";
+    tabMenuEl.style.top = Math.max(y, document.querySelector(".strip").getBoundingClientRect().bottom) + "px";
+    tabMenuEl.scrollTop = 0;
+    overlays();
+  }
+
+  function closeTabMenu() {
+    if (tabMenuEl.hidden) return;
+    tabMenuEl.hidden = true;
+    tabMenuEl.style.width = "";
+    overlays();
+  }
+
+  function openTabMenu(tab, x, y) {
+    const items = [
+      menuItem(t(tab.pinned ? "tmUnpin" : "tmPin"), () => send({ cmd: "tabAction", id: tab.id, action: tab.pinned ? "unpin" : "pin" })),
+    ];
+    if (!tab.pinned) items.push(menuItem(t("tmNewGroup"), () => send({ cmd: "tabAction", id: tab.id, action: "newGroup" })));
+    if (tab.group) items.push(menuItem(t("tmUngroup"), () => send({ cmd: "tabAction", id: tab.id, action: "ungroup" })));
+    items.push(
+      menuItem(t("tmDuplicate"), () => send({ cmd: "tabAction", id: tab.id, action: "duplicate" })),
+      menuItem(t(tab.muted ? "unmute" : "mute"), () => send({ cmd: "mute", id: tab.id })),
+    );
+    if (state.tabs.length > 1) items.push(menuItem(t("tmNewWindow"), () => send({ cmd: "tabAction", id: tab.id, action: "newWindow" })));
+    items.push(
+      sep(),
+      menuItem(t("tmClose"), () => send({ cmd: "close", id: tab.id })),
+      menuItem(t("tmCloseOthers"), () => send({ cmd: "tabAction", id: tab.id, action: "closeOthers" })),
+      menuItem(t("tmCloseRight"), () => send({ cmd: "tabAction", id: tab.id, action: "closeRight" })),
+    );
+    tabMenuEl.replaceChildren(...items);
+    placeTabMenu(x, y);
+    tabMenuEl.focus();
+  }
+
+  function openGroupMenu(g, x, y) {
+    const input = document.createElement("input");
+    input.value = g.name;
+    input.placeholder = t("gmName");
+    input.spellcheck = false;
+    const save = () => { if (input.value.trim() !== g.name) send({ cmd: "group", group: g.id, name: input.value }); };
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") { save(); closeTabMenu(); send({ cmd: "focusActive" }); }
+      else if (e.key === "Escape") { closeTabMenu(); send({ cmd: "focusActive" }); }
+    });
+    input.addEventListener("change", save);
+    const colors = document.createElement("div");
+    colors.className = "colors";
+    for (const [key, value] of Object.entries(COLORS)) {
+      const b = document.createElement("button");
+      b.style.setProperty("--g", value);
+      b.className = key === g.color ? "on" : "";
+      b.addEventListener("pointerdown", (e) => {
+        e.preventDefault();
+        save();
+        send({ cmd: "group", group: g.id, color: key });
+        g.color = key;
+        for (const c of colors.children) c.classList.toggle("on", c === b);
+      });
+      colors.append(b);
+    }
+    tabMenuEl.replaceChildren(
+      input, colors, sep(),
+      menuItem(t("gmUngroup"), () => { save(); send({ cmd: "group", group: g.id, action: "ungroup" }); }),
+      menuItem(t("gmClose"), () => send({ cmd: "group", group: g.id, action: "close" })),
+    );
+    placeTabMenu(x, y);
+    input.focus();
+    input.select();
+  }
+
+  tabMenuEl.addEventListener("focusout", (e) => {
+    if (!tabMenuEl.contains(e.relatedTarget)) {
+      const input = tabMenuEl.querySelector("input");
+      if (input) input.dispatchEvent(new Event("change"));
+      closeTabMenu();
+    }
+  });
+  tabMenuEl.addEventListener("keydown", (e) => { if (e.key === "Escape") closeTabMenu(); });
+
+
+  // ---------- боковая панель: пространства ----------
+  const SPACE_COLORS = ["#f2a65a", "#6b8afd", "#4cc38a", "#e5484d", "#b07cf0", "#3fb6c7", "#e8c547", "#8a93ad"];
+  const SPACE_ICONS = {
+    home: '<path d="M3 11l9-8 9 8M5 10v10h14V10"/>',
+    work: '<rect x="3" y="7" width="18" height="13" rx="2"/><path d="M9 7V5h6v2M3 13h18"/>',
+    game: '<path d="M6 8h12a4 4 0 0 1 4 4v2a3 3 0 0 1-5.2 2L15 14H9l-1.8 2A3 3 0 0 1 2 14v-2a4 4 0 0 1 4-4zM7 10.5v3M5.5 12h3"/><circle cx="16" cy="11" r=".6"/><circle cx="17.5" cy="13" r=".6"/>',
+    music: '<path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/>',
+    film: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 4v16M17 4v16M3 9h4M3 15h4M17 9h4M17 15h4"/>',
+    book: '<path d="M4 4h6a3 3 0 0 1 3 3v13a2 2 0 0 0-2-2H4zM20 4h-6a3 3 0 0 0-3 3M20 4v14h-7"/>',
+    study: '<path d="M2 9l10-5 10 5-10 5zM6 11v5c3 2 9 2 12 0v-5M22 9v5"/>',
+    code: '<path d="M8 7l-5 5 5 5M16 7l5 5-5 5M14 4l-4 16"/>',
+    cart: '<circle cx="9" cy="20" r="1.5"/><circle cx="18" cy="20" r="1.5"/><path d="M3 4h2l2.5 11h11L21 8H6"/>',
+    heart: '<path d="M12 20s-8-5-8-11a4.5 4.5 0 0 1 8-3 4.5 4.5 0 0 1 8 3c0 6-8 11-8 11z"/>',
+    star: '<path d="M12 3l2.8 5.7 6.2.9-4.5 4.4 1.1 6.2L12 17.3 6.4 20.2l1.1-6.2L3 9.6l6.2-.9z"/>',
+    coffee: '<path d="M4 9h12v6a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5zM16 11h2a2 2 0 0 1 0 4h-2M8 3v3M12 3v3"/>',
+    plane: '<path d="M22 2L11 13M22 2l-7 20-4-9-9-4z"/>',
+    camera: '<rect x="3" y="7" width="18" height="13" rx="2"/><path d="M8 7l2-3h4l2 3"/><circle cx="12" cy="13" r="4"/>',
+    chat: '<path d="M4 5h16v11H9l-5 4z"/>',
+    globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>',
+    rocket: '<path d="M12 3c4 2 6 6 6 10l-3 3H9l-3-3c0-4 2-8 6-10z"/><circle cx="12" cy="10" r="2"/><path d="M9 16l-2 5 3-2M15 16l2 5-3-2"/>',
+    leaf: '<path d="M5 19c0-9 6-14 15-14 0 9-5 15-14 15zM5 19l8-8"/>',
+    sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.5 1.5M17.5 17.5L19 19M5 19l1.5-1.5M17.5 6.5L19 5"/>',
+    moon: '<path d="M20 14A8 8 0 1 1 10 4a6 6 0 0 0 10 10z"/>',
+    fire: '<path d="M12 3c1 4 6 6 6 11a6 6 0 0 1-12 0c0-3 2-5 3-6 0 2 1 3 2 3 0-3 0-5 1-8z"/>',
+    palette: '<path d="M12 3a9 9 0 1 0 0 18c1 0 2-1 2-2s-1-2 0-3h3a4 4 0 0 0 4-4c0-5-4-9-9-9z"/><circle cx="7.5" cy="11" r="1"/><circle cx="10" cy="7" r="1"/><circle cx="15" cy="7" r="1"/>',
+    gym: '<path d="M3 10v4M6 7v10M18 7v10M21 10v4M6 12h12"/>',
+    wallet: '<rect x="3" y="6" width="18" height="14" rx="2"/><path d="M3 10h18M16 15h2"/>',
+    gift: '<rect x="3" y="8" width="18" height="4"/><path d="M5 12v8h14v-8M12 8v12M12 8c-2-4-6-4-6-1 0 2 6 1 6 1zM12 8c2-4 6-4 6-1 0 2-6 1-6 1z"/>',
+    bell: '<path d="M6 16v-5a6 6 0 0 1 12 0v5l2 2H4zM10 20a2 2 0 0 0 4 0"/>',
+    paw: '<circle cx="7" cy="9" r="1.8"/><circle cx="12" cy="6" r="1.8"/><circle cx="17" cy="9" r="1.8"/><path d="M8 18c0-3 2-5 4-5s4 2 4 5c0 2-8 2-8 0z"/>',
+    cloud: '<path d="M7 18h10a4 4 0 0 0 0-8 6 6 0 0 0-11.5 1.5A3.5 3.5 0 0 0 7 18z"/>',
+    bolt: '<path d="M13 2L4 14h7l-1 8 9-12h-7z"/>',
+    flag: '<path d="M5 21V4M5 4h12l-2 4 2 4H5"/>',
+  };
+  const spaceIcon = (key) => '<svg viewBox="0 0 24 24">' + (SPACE_ICONS[key] || SPACE_ICONS.home) + "</svg>";
+  let spacesKey = "";
+  const spaceName = (sp) => sp.name || t("spaceMain");
+
+  function renderRail() {
+    const list = state.spaces || [];
+    const key = JSON.stringify([list, state.space, lang]);
+    if (key === spacesKey) return;
+    const known = new Set(JSON.parse(spacesKey || "[[]]")[0].map((x) => x.id));
+    spacesKey = key;
+    $("spaces").replaceChildren(...list.map((sp) => {
+      const b = document.createElement("button");
+      b.className = "space" + (sp.id === state.space ? " on" : "");
+      b.style.setProperty("--c", sp.color);
+      b.innerHTML = spaceIcon(sp.icon);
+      b.title = spaceName(sp);
+      b.onclick = () => send({ cmd: "space", id: sp.id });
+      b.addEventListener("contextmenu", (e) => {
+        e.preventDefault();
+        openSpaceMenu(sp, b);
+      });
+      return b;
+    }));
+    $("spaceAdd").title = t("spaceAddTip");
+    $("spaceAdd").hidden = list.length >= 6;
+    $("railHistory").title = t("railHistory");
+    $("railSettings").title = t("railSettings");
+  }
+
+  // окно пространства: новое (`sp` = null) создаётся только по кнопке, правка — по «Сохранить»
+  function openSpaceMenu(sp, anchor) {
+    const r = anchor.getBoundingClientRect();
+    const draft = sp
+      ? { ...sp }
+      : { name: t("spaceNew").replace("{n}", (state.spaces || []).length + 1), icon: "star", sleep: 1, discard: 30,
+          color: SPACE_COLORS[(state.spaces || []).length % SPACE_COLORS.length] };
+    const head = document.createElement("div");
+    head.className = "item";
+    head.style.cssText = "cursor:default;font-weight:600";
+    head.textContent = sp ? spaceName(sp) : t("spaceNewTitle");
+    const input = document.createElement("input");
+    input.value = draft.name;
+    input.placeholder = t("spaceMain");
+    input.title = t("spaceName");
+    input.spellcheck = false;
+    input.addEventListener("input", () => { draft.name = input.value; });
+    const grid = document.createElement("div");
+    grid.className = "icons";
+    const paint = () => {
+      grid.style.setProperty("--c", draft.color);
+      for (const b of grid.children) b.classList.toggle("on", b.dataset.icon === draft.icon);
+    };
+    for (const key of Object.keys(SPACE_ICONS)) {
+      const b = document.createElement("button");
+      b.dataset.icon = key;
+      b.innerHTML = spaceIcon(key);
+      b.addEventListener("pointerdown", (e) => { e.preventDefault(); draft.icon = key; paint(); });
+      grid.append(b);
+    }
+    const colors = document.createElement("div");
+    colors.className = "colors";
+    for (const value of SPACE_COLORS) {
+      const b = document.createElement("button");
+      b.style.setProperty("--g", value);
+      b.className = value === draft.color ? "on" : "";
+      b.addEventListener("pointerdown", (e) => {
+        e.preventDefault();
+        draft.color = value;
+        for (const c of colors.children) c.classList.toggle("on", c === b);
+        paint();
+      });
+      colors.append(b);
+    }
+    const number = (label, key, min) => {
+      const row = document.createElement("label");
+      row.className = "field";
+      const text = document.createElement("span");
+      text.textContent = t(label);
+      const box = Object.assign(document.createElement("input"), { type: "number", min, max: 10080, value: draft[key] });
+      box.addEventListener("input", () => { draft[key] = Math.max(min, Math.round(Number(box.value) || 0)); });
+      row.append(text, box);
+      return row;
+    };
+    const done = () => {
+      const values = { name: draft.name, icon: draft.icon, color: draft.color, sleep: draft.sleep, discard: draft.discard };
+      closeTabMenu();
+      if (sp) send({ cmd: "spaceEdit", id: sp.id, ...values });
+      else send({ cmd: "spaceAdd", ...values });
+    };
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") done();
+      else if (e.key === "Escape") { closeTabMenu(); send({ cmd: "focusActive" }); }
+    });
+    const buttons = document.createElement("div");
+    buttons.className = "spacebtns";
+    if (sp && (state.spaces || []).length > 1) {
+      // удаление закрывает вкладки: второй щелчок — подтверждение, своё, без окна Windows
+      const del = Object.assign(document.createElement("button"), { className: "danger", textContent: t("spaceRemove") });
+      let sure = false;
+      del.addEventListener("pointerdown", (e) => {
+        e.preventDefault();
+        if (!sure) { sure = true; del.textContent = t("spaceRemoveSure"); return; }
+        closeTabMenu();
+        send({ cmd: "spaceRemove", id: sp.id });
+      });
+      buttons.append(del);
+    }
+    const cancel = Object.assign(document.createElement("button"), { textContent: t("spaceCancel") });
+    cancel.addEventListener("pointerdown", (e) => { e.preventDefault(); closeTabMenu(); });
+    const ok = Object.assign(document.createElement("button"), { className: "main", textContent: t(sp ? "spaceSave" : "spaceCreate") });
+    ok.addEventListener("pointerdown", (e) => { e.preventDefault(); done(); });
+    buttons.append(cancel, ok);
+    tabMenuEl.replaceChildren(head, input, grid, colors, number("spaceSleep", "sleep", 1), number("spaceDiscard", "discard", 0), buttons);
+    tabMenuEl.style.width = "300px";
+    paint();
+    placeTabMenu(r.right + 8, r.top);
+    input.focus();
+    input.select();
+  }
+
+  $("spaceAdd").onclick = () => openSpaceMenu(null, $("spaceAdd"));
+  $("railHistory").onclick = () => send({ cmd: "history" });
+  $("railSettings").onclick = () => send({ cmd: "settings" });
+
+  // ---------- пароли ----------
+  const pwAskEl = $("pwask");
+  const pwPickEl = $("pwpick");
+  const KEY = '<svg viewBox="0 0 24 24"><circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M16 7l3 3"/></svg>';
+  let pwKey = "";
+
+  function renderPwOffer() {
+    const o = state.pwOffer;
+    const key = o ? o.origin + "|" + o.username + "|" + lang : "";
+    if (key === pwKey) return;
+    pwKey = key;
+    if (!o) { if (!pwAskEl.hidden) { pwAskEl.hidden = true; overlays(); } return; }
+    let host = o.origin;
+    try { host = new URL(o.origin).host; } catch {}
+    $("pwWho").textContent = t("pwSaveFor").replace("{o}", host);
+    $("pwUser").textContent = o.username || t("pwNoName");
+    $("pwYes").textContent = t("pwSave");
+    $("pwNever").textContent = t("pwNever");
+    pwAskEl.hidden = false;
+    pwAskEl.style.left = Math.max(8, address.getBoundingClientRect().left) + "px";
+    const below = askEl.hidden ? document.querySelector(".bar").getBoundingClientRect().bottom : askEl.getBoundingClientRect().bottom;
+    pwAskEl.style.top = (below + 4) + "px";
+    overlays();
+  }
+  $("pwYes").onclick = () => send({ cmd: "pwSave", action: "save" });
+  $("pwNever").onclick = () => send({ cmd: "pwSave", action: "never" });
+  $("pwClose").onclick = () => send({ cmd: "pwSave", action: "dismiss" });
+
+  function renderPwPick(p) {
+    if (!p) { if (!pwPickEl.hidden) { pwPickEl.hidden = true; overlays(); } return; }
+    const head = document.createElement("div");
+    head.className = "head";
+    head.textContent = t("pwHead");
+    pwPickEl.replaceChildren(head, ...p.accounts.map((a) => {
+      const row = menuItem(a.username || t("pwNoName"), () => {});
+      row.insertAdjacentHTML("afterbegin", KEY);
+      row.onpointerdown = (e) => {
+        e.preventDefault();
+        pwPickEl.hidden = true;
+        overlays();
+        send({ cmd: "pwFill", tab: p.tab, login: a.id });
+      };
+      return row;
+    }));
+    pwPickEl.hidden = false;
+    pwPickEl.style.minWidth = Math.max(220, p.w) + "px";
+    pwPickEl.style.left = Math.max(4, Math.min(p.x, innerWidth - pwPickEl.offsetWidth - 4)) + "px";
+    pwPickEl.style.top = (p.y + 2) + "px";
+    overlays();
+  }
+
+  // ---------- профили ----------
+  const PERSON = '<svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c1-4 4-6 8-6s7 2 8 6"/></svg>';
+  function openProfiles(p) {
+    const head = document.createElement("div");
+    head.className = "item";
+    head.style.color = "var(--dim)";
+    head.style.fontSize = "12px";
+    head.textContent = t("prHint");
+    const rows = [null, ...p.list].map((name) => {
+      const row = menuItem(name === null ? t("prMain") : name, () => send({ cmd: "profileOpen", name }));
+      row.insertAdjacentHTML("afterbegin", PERSON);
+      row.querySelector("svg").style.cssText = "width:16px;height:16px;flex:none;color:var(--dim)";
+      if (name === p.current) row.style.color = "var(--dawn)";
+      return row;
+    });
+    const input = document.createElement("input");
+    input.placeholder = t("prNew");
+    input.maxLength = 40;
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && input.value.trim()) { send({ cmd: "profileOpen", name: input.value.trim() }); closeTabMenu(); }
+      else if (e.key === "Escape") closeTabMenu();
+    });
+    tabMenuEl.replaceChildren(head, ...rows, sep(), input);
+    const r = $("more").getBoundingClientRect();
+    placeTabMenu(r.right - 260, r.bottom + 2);
+    tabMenuEl.focus();
+  }
+
+  // ---------- защищённость соединения ----------
+  const LOCK = '<svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>';
+  const WARN = '<svg viewBox="0 0 24 24"><path d="M12 3l10 18H2z"/><path d="M12 10v5M12 18v.5"/></svg>';
+  const FILE = '<svg viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/></svg>';
+  function showSite() {
+    const el = $("site");
+    const url = state.url || "";
+    let kind = null;
+    if (/^https:\/\//i.test(url)) kind = "secure";
+    else if (/^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/i.test(url)) kind = "secure";
+    else if (/^http:\/\//i.test(url)) kind = "open";
+    else if (/^file:\/\//i.test(url)) kind = "file";
+    else if (/^vervalivo:\/\//i.test(url) && !url.startsWith("vervalivo://newtab")) kind = "own";
+    el.hidden = !kind || document.activeElement === address;
+    if (!kind) return;
+    if (kind === "own") el.replaceChildren(Object.assign(document.createElement("img"), { src: $("logo").src, alt: "", style: "width:14px;height:14px" }));
+    else el.innerHTML = { secure: LOCK, open: WARN, file: FILE }[kind];
+    if (kind === "open") el.append(document.createTextNode(t("siteOpen")));
+    el.title = t({ secure: "siteSecure", open: "siteOpenTip", file: "siteFile", own: "siteOwn" }[kind]);
+  }
+  address.addEventListener("focus", showSite);
+  address.addEventListener("blur", () => setTimeout(showSite, 0));
+
+  // ---------- карточка закладки ----------
+  const bmEl = $("bmcard");
+  let bmUrl = null;
+  function openBookmarkCard(c) {
+    closeMenu();
+    closeTabMenu();
+    bmUrl = c.url;
+    $("bmHead").textContent = t(c.added ? "bmAdded" : "bmEdit");
+    $("bmTitleLabel").textContent = t("bmName");
+    $("bmFolderLabel").textContent = t("bmFolder");
+    $("bmRemove").textContent = t("bmRemove");
+    $("bmDone").textContent = t("bmDone");
+    $("bmTitle").value = c.title;
+    $("bmFolder").value = c.folder;
+    $("bmFolders").replaceChildren(...c.folders.map((f) => Object.assign(document.createElement("option"), { value: f })));
+    bmEl.hidden = false;
+    const star = $("star").getBoundingClientRect();
+    bmEl.style.left = Math.max(4, star.right - bmEl.offsetWidth) + "px";
+    bmEl.style.top = (document.querySelector(".bar").getBoundingClientRect().bottom + 4) + "px";
+    overlays();
+    $("bmTitle").focus();
+    $("bmTitle").select();
+  }
+  function closeBookmarkCard(save) {
+    if (bmEl.hidden) return;
+    if (save && bmUrl) send({ cmd: "bookmarkSave", url: bmUrl, title: $("bmTitle").value, folder: $("bmFolder").value });
+    bmEl.hidden = true;
+    bmUrl = null;
+    overlays();
+    send({ cmd: "focusActive" });
+  }
+  $("bmDone").onclick = () => closeBookmarkCard(true);
+  $("bmRemove").onclick = () => { const url = bmUrl; bmUrl = null; closeBookmarkCard(false); send({ cmd: "bookmarkRemove", url }); };
+  bmEl.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") closeBookmarkCard(true);
+    else if (e.key === "Escape") closeBookmarkCard(true);
+  });
+  // щелчок мимо карточки — сохранить и закрыть
+  bmEl.addEventListener("focusout", (e) => { if (!bmEl.contains(e.relatedTarget)) closeBookmarkCard(true); });
+
+  // ---------- загрузки ----------
+  const PAUSE = '<svg viewBox="0 0 24 24"><path d="M9 6v12M15 6v12"/></svg>';
+  const PLAY = '<svg viewBox="0 0 24 24"><path d="M8 5l11 7-11 7z"/></svg>';
+  const DIR = '<svg viewBox="0 0 24 24"><path d="M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2 2h8.5A1.5 1.5 0 0 1 21 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z"/></svg>';
+
+  function size(n) {
+    if (!(n > 0)) return "0";
+    const units = lang === "ru" ? ["Б", "КБ", "МБ", "ГБ"] : ["B", "KB", "MB", "GB"];
+    let i = 0;
+    while (n >= 1024 && i < units.length - 1) { n /= 1024; i++; }
+    return (i ? n.toFixed(n < 10 ? 1 : 0) : n) + " " + units[i];
+  }
+
+  function dlButton(icon, tip, action, id) {
+    const b = document.createElement("button");
+    b.innerHTML = icon;
+    b.title = t(tip);
+    b.addEventListener("pointerdown", (e) => { e.preventDefault(); e.stopPropagation(); send({ cmd: "dl", id, action }); });
+    return b;
+  }
+
+  function renderDownloads() {
+    const list = state.downloads || [];
+    if (!list.length) {
+      tabMenuEl.replaceChildren(Object.assign(document.createElement("div"), { className: "dlempty", textContent: t("dlNone") }));
+      return;
+    }
+    const rows = list.map((d) => {
+      const row = document.createElement("div");
+      row.className = "dlrow";
+      row.title = d.url;
+      const what = document.createElement("div");
+      what.className = "what";
+      const name = document.createElement("div");
+      name.className = "name" + (d.exists ? "" : " gone");
+      name.textContent = d.name;
+      const sub = document.createElement("div");
+      sub.className = "sub";
+      const live = d.state === "progress" || d.state === "paused";
+      sub.textContent = live
+        ? (d.state === "paused" ? t("dlPaused") + " · " : "") + (d.total > 0 ? t("dlOf").replace("{a}", size(d.received)).replace("{b}", size(d.total)) : size(d.received))
+        : d.state === "done" ? (d.exists ? t("dlDone") + " · " + size(d.total || d.received) : t("dlGone"))
+        : t(d.state === "cancelled" ? "dlCancelled" : "dlFailed");
+      what.append(name, sub);
+      if (live && d.total > 0) {
+        const bar = document.createElement("div");
+        bar.className = "bar2";
+        bar.innerHTML = '<i style="width:' + Math.round(100 * d.received / d.total) + '%"></i>';
+        what.append(bar);
+      }
+      row.append(what);
+      if (d.state === "progress") row.append(dlButton(PAUSE, "dlPause", "pause", d.id));
+      if (d.state === "paused") row.append(dlButton(PLAY, "dlResume", "resume", d.id));
+      if (live) row.append(dlButton(CROSS, "dlCancel", "cancel", d.id));
+      if (d.state === "done" && d.exists) row.append(dlButton(DIR, "dlFolder", "folder", d.id));
+      if (!live) row.append(dlButton(CROSS, "dlRemove", "remove", d.id));
+      if (d.state === "done" && d.exists) {
+        row.addEventListener("pointerdown", (e) => { e.preventDefault(); send({ cmd: "dl", id: d.id, action: "open" }); });
+      }
+      return row;
+    });
+    if (list.some((d) => d.state !== "progress" && d.state !== "paused")) {
+      rows.push(sep(), menuItem(t("dlClear"), () => send({ cmd: "dlClear" })));
+    }
+    tabMenuEl.replaceChildren(...rows);
+  }
+
+  function openDownloads() {
+    if (!tabMenuEl.hidden && tabMenuEl.dataset.downloads) { closeTabMenu(); return; }
+    renderDownloads();
+    const r = $("dl").hidden ? $("more").getBoundingClientRect() : $("dl").getBoundingClientRect();
+    tabMenuEl.style.width = "340px";
+    placeTabMenu(r.right - 340, r.bottom + 2);
+    tabMenuEl.dataset.downloads = "1";
+    tabMenuEl.focus();
+  }
+
+  function showDownloads() {
+    const list = state.downloads || [];
+    const dl = $("dl");
+    dl.classList.toggle("busy", state.dlActive > 0);
+    dl.style.setProperty("--p", state.dlShare || 0);
+    // открытый список обновляем на месте
+    if (!tabMenuEl.hidden && tabMenuEl.dataset.downloads) {
+      const keep = tabMenuEl.scrollTop;
+      renderDownloads();
+      tabMenuEl.scrollTop = keep;
+      overlays();
+    }
+  }
+  $("dl").addEventListener("pointerdown", (e) => { e.preventDefault(); openDownloads(); });
+
+  // перетаскивание вкладки — на уровне окна: за краем панели захват мыши в DOM слетает,
+  // а события всё равно приходят сюда
+  window.addEventListener("pointermove", (e) => {
+    if (!drag) return;
+    const el = drag.el;
+    if (!drag.moved && Math.abs(e.clientX - drag.x) < 6 && Math.abs(e.clientY - drag.y) < 6) return;
+    drag.moved = true;
+    el.classList.add("dragging");
+    // утащили вниз от полосы или за окно — вкладка уйдёт в другое окно
+    const strip = document.querySelector(".strip").getBoundingClientRect();
+    drag.out = e.clientY > strip.bottom + 40 || e.clientY < -8 || e.clientX < -8 || e.clientX > innerWidth + 8;
+    el.classList.toggle("out", drag.out);
+    if (drag.out) return;
+    // вкладка остаётся на месте, черта показывает, куда встанет: без прыжков туда-обратно
+    const others = [...tabsEl.querySelectorAll(".tab")].filter((c) => c !== el && !c.classList.contains("collapsed"));
+    const before = others.find((c) => {
+      const r = c.getBoundingClientRect();
+      return e.clientX < r.left + r.width / 2;
+    });
+    // номер — среди всех вкладок окна (и свёрнутых в группу), без перетаскиваемой
+    const all = [...tabsEl.querySelectorAll(".tab")].filter((c) => c !== el);
+    drag.index = before ? all.indexOf(before) : all.length;
+    let drop = $("tabDrop");
+    if (!drop) { drop = Object.assign(document.createElement("div"), { id: "tabDrop" }); tabsEl.append(drop); }
+    const box = tabsEl.getBoundingClientRect();
+    const ref = before || others[others.length - 1];
+    const x = !ref ? 0 : before ? ref.getBoundingClientRect().left - 2 : ref.getBoundingClientRect().right + 2;
+    drop.style.left = (x - box.left - 1.5 + tabsEl.scrollLeft) + "px";
+  });
+  window.addEventListener("pointerup", (e) => {
+    if (!drag) return;
+    const { id, el, moved, out, index } = drag;
+    drag = null;
+    el.classList.remove("dragging", "out");
+    $("tabDrop")?.remove();
+    if (moved && out) send({ cmd: "detach", id, x: e.screenX, y: e.screenY });
+    else if (moved && index !== undefined) send({ cmd: "move", id, index });
+    if (!out) send({ cmd: "focusActive" });
+    show();
+  });
+
+  // ширина вкладок, как в Chrome: свободное место поровну, от 240 до 48 точек.
+  // Считаем сами: вложенное сжатие flex с прячущимися заголовками давало петлю
+  const TAB_MAX = 240, TAB_MIN = 48, TAB_GAP = 4;
+  function sizeTabs() {
+    const strip = document.querySelector(".strip");
+    let used = 6;
+    for (const c of strip.children) {
+      if (c === tabsEl || getComputedStyle(c).display === "none") continue;
+      used += c.getBoundingClientRect().width + 6;
+    }
+    const all = [...tabsEl.children].filter((c) => !c.classList.contains("collapsed") && c.id !== "tabDrop");
+    const normal = all.filter((c) => c.classList.contains("tab") && !c.classList.contains("pinned"));
+    const fixed = all.filter((c) => !normal.includes(c)).reduce((a, c) => a + c.getBoundingClientRect().width, 0);
+    const room = strip.clientWidth - used - fixed - TAB_GAP * Math.max(0, all.length - 1);
+    const w = Math.max(TAB_MIN, Math.min(TAB_MAX, Math.floor(room / Math.max(1, normal.length))));
+    for (const el of normal) {
+      el.style.flex = "none";
+      el.style.width = w + "px";
+      // совсем узким — только значок (у открытой ещё крестик)
+      el.classList.toggle("narrow", w < 84 && !el.classList.contains("active"));
+    }
+  }
+  window.addEventListener("resize", () => { if (!drag) sizeTabs(); });
+
+  function show() {
+    renderRail();
+    // пока вкладку держат, полосу не перерисовываем: иначе пропадёт элемент, который держит мышь
+    if (!drag) {
+      const items = [];
+      let last = null;
+      for (const tab of state.tabs) {
+        if (tab.group && tab.group !== last) {
+          const g = (state.groups || []).find((x) => x.id === tab.group);
+          if (g) items.push(renderChip(g));
+        }
+        last = tab.group;
+        items.push(renderTab(tab));
+      }
+      tabsEl.replaceChildren(...items);
+      sizeTabs();
+    }
+    $("back").disabled = !state.back;
+    $("forward").disabled = !state.forward;
+    // у SVG нет свойства hidden: только атрибут
+    $("icon-reload").toggleAttribute("hidden", state.loading);
+    $("icon-stop").toggleAttribute("hidden", !state.loading);
+    $("reload").title = t(state.loading ? "stop" : "reload");
+    if (document.activeElement !== address) address.value = shown(state.url);
+    const inst = $("install");
+    inst.hidden = !state.store;
+    if (state.store && !inst.dataset.busy) {
+      inst.disabled = !!state.storeInstalled;
+      inst.textContent = t(state.storeInstalled ? "installed" : "install");
+    }
+    document.body.classList.toggle("private", !!state.private);
+    $("icon-max").toggleAttribute("hidden", !!state.maximized);
+    document.body.classList.toggle("max", !!state.maximized);
+    $("icon-restore").toggleAttribute("hidden", !state.maximized);
+    $("wMin").title = t("wMin");
+    $("wMax").title = t(state.maximized ? "wRestore" : "wMax");
+    $("wClose").title = t("wClose");
+    $("privateText").textContent = t("privateBadge");
+    $("private").title = t("privateTip");
+    showSite();
+    renderAsk();
+    renderPwOffer();
+    showDownloads();
+    $("star").classList.toggle("on", !!state.bookmarked);
+    $("star").title = t(state.bookmarked ? "unbookmark" : "bookmark");
+  }
+
+  // ---------- окна поверх страницы ----------
+  // меню, поиск и вопрос сайта рисуются поверх страницы: панель вытягивается вниз и видна
+  // только полосой сверху и их прямоугольниками
+  function overlays() {
+    if (!suggestEl.hidden) return;
+    const top = document.querySelector(".bar").getBoundingClientRect().bottom;
+    const base = marksEl.hidden ? top : marksEl.getBoundingClientRect().bottom;
+    const els = [menuEl, findEl, askEl, tabMenuEl, pwAskEl, pwPickEl, bmEl, $("zoomBubble")].filter((e) => !e.hidden);
+    if (!els.length) { send({ cmd: "panelExtra", px: 0 }); return; }
+    let bottom = 0;
+    const rects = els.map((e) => {
+      const r = e.getBoundingClientRect();
+      bottom = Math.max(bottom, r.bottom);
+      return [r.left, r.top, r.width, r.height];
+    });
+    send({ cmd: "panelExtra", px: Math.max(0, Math.ceil(bottom + 8 - base)), rects });
+  }
+
+  // ---------- разрешения ----------
+  const askEl = $("ask");
+  let askKey = "";
+
+  function renderAsk() {
+    const a = state.ask;
+    const key = a ? a.origin + "|" + a.kinds.join(",") + "|" + lang : "";
+    if (key === askKey) return;
+    askKey = key;
+    if (!a) {
+      if (!askEl.hidden) { askEl.hidden = true; overlays(); }
+      return;
+    }
+    let host = a.origin;
+    try { host = new URL(a.origin).host || a.origin; } catch {}
+    $("askWho").textContent = t("askWants").replace("{o}", host);
+    $("askWhat").textContent = a.kinds.map((k) => t("perm_" + k)).join(", ");
+    $("askAllow").textContent = t("askAllow");
+    $("askDeny").textContent = t("askDeny");
+    $("askClose").title = t("askClose");
+    askEl.hidden = false;
+    askEl.style.left = Math.max(8, address.getBoundingClientRect().left) + "px";
+    askEl.style.top = (document.querySelector(".bar").getBoundingClientRect().bottom + 4) + "px";
+    overlays();
+  }
+  $("askAllow").onclick = () => send({ cmd: "permission", allow: true });
+  $("askDeny").onclick = () => send({ cmd: "permission", allow: false });
+  $("askClose").onclick = () => send({ cmd: "permission", dismiss: true });
+
+  // ---------- поиск по странице ----------
+  const findEl = $("findbar");
+  const findText = $("findText");
+  let findTimer = 0;
+
+  function placeFind() {
+    const top = document.querySelector(".bar").getBoundingClientRect().bottom;
+    findEl.style.top = (top + 4) + "px";
+    overlays();
+  }
+
+  function openFind() {
+    closeMenu();
+    findEl.hidden = false;
+    placeFind();
+    findText.focus();
+    findText.select();
+    if (findText.value) send({ cmd: "find", text: findText.value });
+  }
+
+  function closeFind() {
+    if (findEl.hidden) return;
+    findEl.hidden = true;
+    $("findCount").textContent = "";
+    overlays();
+    send({ cmd: "findStop" });
+  }
+
+  findText.addEventListener("input", () => {
+    clearTimeout(findTimer);
+    findTimer = setTimeout(() => send({ cmd: "find", text: findText.value }), 120);
+  });
+  findText.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") send({ cmd: e.shiftKey ? "findPrev" : "findNext" });
+    else if (e.key === "Escape") closeFind();
+  });
+  $("findNext").onclick = () => send({ cmd: "findNext" });
+  $("findPrev").onclick = () => send({ cmd: "findPrev" });
+  $("findClose").onclick = () => closeFind();
+
+  // ---------- масштаб: Ctrl+колесо показывает, какой сейчас ----------
+  let zoomTimer = 0;
+  function showZoom(p) {
+    const el = $("zoomBubble");
+    $("zoomText").textContent = t("zoomNow").replace("{p}", p);
+    $("zoomReset").textContent = t("zoomReset");
+    $("zoomReset").hidden = p === 100;
+    el.hidden = false;
+    const r = $("more").getBoundingClientRect();
+    el.style.top = (document.querySelector(".bar").getBoundingClientRect().bottom + 6) + "px";
+    el.style.left = Math.max(RAIL_W + 8, r.right - el.offsetWidth) + "px";
+    overlays();
+    clearTimeout(zoomTimer);
+    zoomTimer = setTimeout(() => { el.hidden = true; overlays(); }, 2500);
+  }
+  $("zoomReset").addEventListener("pointerdown", (e) => {
+    e.preventDefault();
+    send({ cmd: "zoomReset" });
+    showZoom(100);
+  });
+
+  // ---------- расширения ----------
+  const PIN = '<svg viewBox="0 0 24 24"><path d="M9 4h6l-1 6 3 3H7l3-3zM12 13v7"/></svg>';
+  let extList = [];
+
+  function extIcon(x) {
+    if (x.icon) return Object.assign(document.createElement("img"), { src: x.icon, alt: "" });
+    return Object.assign(document.createElement("b"), { textContent: (x.name || "?").charAt(0).toUpperCase() });
+  }
+
+  function openExt(x, anchor) {
+    const r = anchor.getBoundingClientRect();
+    send({ cmd: "extPopup", ext: x.id, right: r.right, bottom: document.querySelector(".bar").getBoundingClientRect().bottom });
+  }
+
+  // меню расширения: настройки, магазин, закрепить, отключить, удалить (второе нажатие — подтверждение)
+  function openExtMenu(x, left, top) {
+    const items = [];
+    if (x.options) items.push(menuItem(t("extOptions"), () => send({ cmd: "extOptions", id: x.id })));
+    if (x.store) items.push(menuItem(t("extStore"), () => send({ cmd: "extStore", id: x.id })));
+    items.push(menuItem(t(x.pinned ? "extUnpin" : "extPin"), () => send({ cmd: "extPin", id: x.id, on: !x.pinned })));
+    items.push(sep());
+    items.push(menuItem(t("extOff"), () => send({ cmd: "extOff", id: x.id })));
+    const del = document.createElement("div");
+    del.className = "item danger";
+    const label = document.createElement("span");
+    label.textContent = t("extRemove");
+    del.append(label);
+    let sure = false;
+    del.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      if (!sure) { sure = true; label.textContent = t("extRemoveSure"); return; }
+      closeTabMenu();
+      send({ cmd: "extRemove", id: x.id });
+    });
+    items.push(del);
+    tabMenuEl.replaceChildren(...items);
+    tabMenuEl.style.width = "260px";
+    delete tabMenuEl.dataset.exts;
+    placeTabMenu(left, top);
+    tabMenuEl.focus();
+  }
+
+  // на панели: закреплённые, потом два последних из открытых; остальные — в списке под пазлом
+  function renderExts(list) {
+    extList = list;
+    $("extBtn").hidden = list.length === 0;
+    const recent = list.filter((x) => !x.pinned && x.recent !== null && x.recent !== undefined)
+      .sort((a, b) => a.recent - b.recent).slice(0, 2);
+    const shown = [...list.filter((x) => x.pinned), ...recent];
+    $("exts").replaceChildren(...shown.map((x) => {
+      const b = document.createElement("button");
+      b.title = x.name;
+      b.append(extIcon(x));
+      b.disabled = !x.popup;
+      b.addEventListener("pointerdown", (e) => {
+        if (e.button !== 0) return;
+        e.preventDefault();
+        openExt(x, b);
+      });
+      b.addEventListener("contextmenu", (e) => {
+        e.preventDefault();
+        const r = b.getBoundingClientRect();
+        openExtMenu(x, r.left, r.bottom + 2);
+      });
+      return b;
+    }));
+  }
+
+  $("extBtn").addEventListener("pointerdown", (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    if (!tabMenuEl.hidden && tabMenuEl.dataset.exts) { closeTabMenu(); return; }
+    const anchor = $("extBtn");
+    const rows = extList.map((x) => {
+      const row = menuItem(x.name, () => openExt(x, anchor));
+      row.addEventListener("contextmenu", (e) => {
+        e.preventDefault();
+        openExtMenu(x, e.clientX, e.clientY);
+      });
+      const icon = extIcon(x);
+      icon.style.cssText = "width:16px;height:16px;flex:none";
+      row.prepend(icon);
+      const pin = document.createElement("button");
+      pin.innerHTML = PIN;
+      pin.title = t(x.pinned ? "extUnpin" : "extPin");
+      pin.style.cssText = "width:24px;height:24px;margin-left:auto;flex:none;" + (x.pinned ? "color:var(--dawn)" : "color:var(--dim)");
+      pin.addEventListener("pointerdown", (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        send({ cmd: "extPin", id: x.id, on: !x.pinned });
+        closeTabMenu();
+      });
+      row.append(pin);
+      return row;
+    });
+    tabMenuEl.replaceChildren(...rows);
+    tabMenuEl.style.width = "280px";
+    const r = anchor.getBoundingClientRect();
+    placeTabMenu(r.right - 280, r.bottom + 2);
+    tabMenuEl.dataset.exts = "1";
+    tabMenuEl.focus();
+  });
+
+  // ---------- меню ----------
+  const menuEl = $("menu");
+  const MENU = [
+    ["newTab", "mNewTab", "Ctrl+T"],
+    ["newWindow", "mNewWindow", "Ctrl+Alt+N"],
+    ["privateWindow", "mPrivateWindow", "Ctrl+Shift+N"],
+    null,
+    ["history", "mHistory", "Ctrl+H"],
+    ["bookmarks", "mBookmarks", "Ctrl+Shift+O"],
+    ["passwords", "mPasswords", ""],
+    null,
+    ["fullscreen", "mFullscreen", "F11"],
+    null,
+    ["settings", "mSettings", ""],
+  ];
+
+  function closeMenu() {
+    if (menuEl.hidden) return;
+    menuEl.hidden = true;
+    overlays();
+  }
+
+  function openMenu() {
+    menuEl.replaceChildren(...MENU.map((m) => {
+      const el = document.createElement("div");
+      if (!m) { el.className = "sep"; return el; }
+      el.className = "item";
+      const name = document.createElement("span");
+      name.textContent = t(m[1]);
+      const key = document.createElement("kbd");
+      key.textContent = m[2];
+      el.append(name, key);
+      el.addEventListener("pointerdown", (e) => {
+        e.preventDefault();
+        closeMenu();
+        if (m[0] === "newTab") send({ cmd: "newTab" });
+        else if (m[0] === "newWindow") send({ cmd: "newWindow" });
+        else if (m[0] === "translate") send({ cmd: "translatePage" });
+        else if (m[0] === "translator") send({ cmd: "translator" });
+        else if (m[0] === "privateWindow") send({ cmd: "privateWindow" });
+        else if (m[0] === "find") openFind();
+        else send({ cmd: "menu", item: m[0] });
+      });
+      return el;
+    }));
+    const top = document.querySelector(".bar").getBoundingClientRect().bottom;
+    menuEl.style.top = top + "px";
+    menuEl.hidden = false;
+    overlays();
+    $("more").focus();
+  }
+
+  $("more").addEventListener("pointerdown", (e) => {
+    e.preventDefault();
+    if (menuEl.hidden) openMenu(); else closeMenu();
+  });
+  $("more").addEventListener("blur", closeMenu);
+  $("more").addEventListener("keydown", (e) => { if (e.key === "Escape") closeMenu(); });
+
+  // ---------- закладки ----------
+  const marksEl = $("marks");
+  let markDrag = null;
+
+  // без значков с сайтов: иначе при каждом запуске все сайты из закладок узнают о нас
+  function letter(url) {
+    try {
+      const parts = new URL(url).host.split(".");
+      return (parts.length > 1 ? parts[parts.length - 2] : parts[0]).charAt(0).toUpperCase();
+    } catch { return "?"; }
+  }
+
+  const FOLDER = '<svg viewBox="0 0 24 24"><path d="M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2 2h8.5A1.5 1.5 0 0 1 21 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z"/></svg>';
+
+  // папка на панели: кнопка там, где её первая закладка; щелчок — список
+  // закладки, что не влезли в полосу, — под «»» справа
+  let markItems = [];
+  function fitMarks() {
+    marksEl.querySelector(".more")?.remove();
+    const els = [...marksEl.children];
+    for (const el of els) el.hidden = false;
+    const limit = marksEl.clientWidth - 40;
+    const hidden = [];
+    els.forEach((el, i) => {
+      if (el.offsetLeft + el.offsetWidth > limit) { el.hidden = true; hidden.push(markItems[i]); }
+    });
+    if (!hidden.length) return;
+    const more = document.createElement("div");
+    more.className = "mark more";
+    more.textContent = "»";
+    more.title = t("moreMarks");
+    // папки — их закладками с именем папки впереди
+    const flat = hidden.flatMap((m) => (m && m.folder ? m.items.map((x) => ({ ...x, title: m.folder + " / " + (x.title || x.url) })) : m ? [m] : []));
+    more.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      if (!tabMenuEl.hidden && tabMenuEl.dataset.folder === "»") { closeTabMenu(); return; }
+      openFolder("»", flat, more);
+      const r = more.getBoundingClientRect();
+      tabMenuEl.style.left = Math.max(4, r.right - tabMenuEl.offsetWidth) + "px";
+      overlays();
+    });
+    marksEl.append(more);
+  }
+  window.addEventListener("resize", () => { alignMarks(); if (!marksEl.hidden) fitMarks(); });
+
+  function renderFolder(name, items) {
+    const el = document.createElement("div");
+    el.className = "mark folder";
+    el.dataset.folder = name;
+    el.innerHTML = FOLDER;
+    const label = document.createElement("span");
+    label.textContent = name;
+    el.append(label);
+    el.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      if (!tabMenuEl.hidden && tabMenuEl.dataset.folder === name) { closeTabMenu(); return; }
+      openFolder(name, items, el);
+    });
+    return el;
+  }
+
+  function openFolder(name, items, anchor) {
+    tabMenuEl.replaceChildren(...items.map((m) => {
+      const row = menuItem(m.title || m.url, () => send({ go: m.url }));
+      row.title = m.url;
+      const badge = document.createElement("b");
+      badge.textContent = letter(m.url);
+      row.prepend(badge);
+      row.addEventListener("auxclick", (e) => {
+        if (e.button === 1) { closeTabMenu(); send({ cmd: "openTab", url: m.url, background: true }); }
+      });
+      return row;
+    }));
+    const r = anchor.getBoundingClientRect();
+    placeTabMenu(r.left, r.bottom + 2);
+    tabMenuEl.dataset.folder = name;
+    tabMenuEl.focus();
+  }
+
+  let allMarks = [];
+  // язычок закладок — под строкой адреса; по бокам — фон панели, страницу он не закрывает
+  function alignMarks() {
+    const a = $("address").getBoundingClientRect();
+    marksEl.style.paddingLeft = "8px";
+    marksEl.style.marginLeft = (Math.round(a.left) - RAIL_W) + "px";
+    marksEl.style.marginRight = (innerWidth - Math.round(a.right)) + "px";
+  }
+  window.addEventListener("resize", alignMarks);
+
+  function renderMarks(all) {
+    allMarks = all;
+    alignMarks();
+    marksEl.hidden = all.length === 0;
+    alignMarks();
+    document.querySelector(".bar").classList.toggle("with-marks", all.length > 0);
+    const folders = new Map();
+    for (const m of all) {
+      if (!m.folder) continue;
+      if (!folders.has(m.folder)) folders.set(m.folder, []);
+      folders.get(m.folder).push(m);
+    }
+    const seen = new Set();
+    const list = [];
+    for (const m of all) {
+      if (!m.folder) { list.push(m); continue; }
+      if (seen.has(m.folder)) continue;
+      seen.add(m.folder);
+      list.push({ folder: m.folder });
+    }
+    markItems = list.map((m) => (m.folder ? { folder: m.folder, items: folders.get(m.folder) } : m));
+    marksEl.replaceChildren(...list.map((m) => {
+      if (m.folder) return renderFolder(m.folder, folders.get(m.folder));
+      const el = document.createElement("div");
+      el.className = "mark";
+      el.title = (m.title ? m.title + "\n" : "") + m.url;
+      el.dataset.url = m.url;
+      const badge = document.createElement("b");
+      badge.textContent = letter(m.url);
+      if (m.icon) {
+        // значок сайта; не загрузился — буква
+        const img = Object.assign(document.createElement("img"), { src: m.icon, alt: "" });
+        img.onerror = () => img.replaceWith(badge);
+        el.append(img);
+      } else el.append(badge);
+      const name = document.createElement("span");
+      name.textContent = m.title || m.url;
+      el.append(name);
+      el.addEventListener("pointerdown", (e) => {
+        if (e.button !== 0) return;
+        markDrag = { url: m.url, x: e.clientX, moved: false };
+        el.setPointerCapture(e.pointerId);
+      });
+      el.addEventListener("pointermove", (e) => {
+        if (!markDrag || markDrag.url !== m.url) return;
+        if (!markDrag.moved && Math.abs(e.clientX - markDrag.x) < 6) return;
+        markDrag.moved = true;
+        el.classList.add("dragging");
+        const others = [...marksEl.children].filter((c) => c !== el);
+        const before = others.find((c) => {
+          const r = c.getBoundingClientRect();
+          return e.clientX < r.left + r.width / 2;
+        });
+        marksEl.insertBefore(el, before || null);
+      });
+      el.addEventListener("pointerup", (e) => {
+        if (!markDrag || markDrag.url !== m.url) return;
+        if (markDrag.moved) {
+          // место — среди всех закладок: перед первой закладкой того, что справа
+          const next = el.nextElementSibling;
+          const rest = allMarks.filter((x) => x.url !== m.url);
+          const target = next && (next.dataset.url || (rest.find((x) => x.folder === next.dataset.folder) || {}).url);
+          const index = target ? rest.findIndex((x) => x.url === target) : rest.length;
+          send({ cmd: "bookmarkMove", url: m.url, index: index < 0 ? rest.length : index });
+        } else if (e.ctrlKey) {
+          send({ cmd: "openTab", url: m.url, background: true });
+        } else {
+          send({ go: m.url });
+        }
+        markDrag = null;
+        el.classList.remove("dragging");
+      });
+      el.addEventListener("auxclick", (e) => {
+        if (e.button === 1) send({ cmd: "openTab", url: m.url, background: true });
+      });
+      return el;
+    }));
+    requestAnimationFrame(fitMarks);
+  }
+
+  function translate() {
+    for (const el of document.querySelectorAll("[data-tip]")) el.title = t(el.dataset.tip);
+    address.placeholder = t(address.dataset.ph);
+    show();
+  }
+
+  window.chrome.webview.addEventListener("message", (e) => {
+    const msg = e.data;
+    if (msg.themeVars) applyTheme(msg.themeVars);
+    if (msg.lang) { lang = msg.lang === "auto" ? sys : (WORDS[msg.lang] ? msg.lang : lang); translate(); }
+    if (msg.focusAddress) { address.focus(); address.select(); }
+    if (msg.suggest) onSuggest(msg.suggest);
+    if (msg.bookmarks) renderMarks(msg.bookmarks);
+    if (msg.extensions) renderExts(msg.extensions);
+    if (msg.zoomBubble) showZoom(msg.zoomBubble);
+    if (msg.openFind) openFind();
+    if (msg.openDownloads) openDownloads();
+    if (msg.bookmarkCard) openBookmarkCard(msg.bookmarkCard);
+    if ("pwPick" in msg) renderPwPick(msg.pwPick);
+    if (msg.profiles) openProfiles(msg.profiles);
+    if (msg.installing) {
+      const inst = $("install");
+      inst.dataset.busy = "1";
+      inst.disabled = true;
+      inst.textContent = t("installing");
+    }
+    if (msg.installed) {
+      const inst = $("install");
+      delete inst.dataset.busy;
+      inst.disabled = msg.installed.ok;
+      inst.textContent = t(msg.installed.ok ? "installed" : "installFail");
+    }
+    if (msg.find) $("findCount").textContent = msg.find.count ? msg.find.index + "/" + msg.find.count : (findText.value ? "0/0" : "");
+    if (msg.tabs) {
+      const switched = msg.active !== state.active;
+      if (switched) { closeFind(); renderPwPick(null); }
+      state = msg;
+      if (switched && document.activeElement === address) address.blur();
+      show();
+    }
+  });
+
+  $("new").onclick = () => send({ cmd: "newTab" });
+  $("wMin").onclick = () => send({ cmd: "winMin" });
+  $("wMax").onclick = () => send({ cmd: "winMax" });
+  $("wClose").onclick = () => send({ cmd: "winClose" });
+  $("star").onclick = () => send({ cmd: "bookmark" });
+  $("findBtn").onclick = () => openFind();
+  $("translatorBtn").onclick = () => send({ cmd: "translator" });
+  $("printBtn").onclick = () => send({ cmd: "menu", item: "print" });
+  $("install").onclick = () => {
+    const inst = $("install");
+    inst.dataset.busy = "1";
+    inst.disabled = true;
+    inst.textContent = t("installing");
+    send({ cmd: "install" });
+  };
+  $("back").onclick = () => send({ cmd: "back" });
+  $("forward").onclick = () => send({ cmd: "forward" });
+  $("reload").onclick = () => send({ cmd: state.loading ? "stop" : "reload" });
+  $("tabs").addEventListener("dblclick", (e) => { if (e.target === tabsEl) send({ cmd: "newTab" }); });
+  document.querySelector(".strip").addEventListener("dblclick", (e) => {
+    if (e.target.classList.contains("strip")) send({ cmd: "newTab" });
+  });
+  // ---------- подсказки ----------
+  const suggestEl = $("suggest");
+  const GLOBE = '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>';
+  const LENS = '<svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>';
+  const STAR = '<svg viewBox="0 0 24 24"><path d="M12 3l2.8 5.7 6.2.9-4.5 4.4 1.1 6.2L12 17.3 6.4 20.2l1.1-6.2L3 9.6l6.2-.9z"/></svg>';
+  const TABS = '<svg viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M7 7V4h10v3"/></svg>';
+  const CLOCK = '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/></svg>';
+  let rows = [];
+  let sel = 0;
+  let typed = "";
+  let timer = 0;
+  let deleting = false;
+
+  function closeSuggest() {
+    if (suggestEl.hidden) return;
+    suggestEl.hidden = true;
+    rows = [];
+    overlays();
+  }
+
+  function paintSel() {
+    [...suggestEl.children].forEach((el, i) => el.classList.toggle("sel", i === sel));
+  }
+
+  function renderSuggest(data) {
+    rows = [];
+    if (data.first) rows.push({ url: data.first.url, text: typed, search: data.first.search, fill: data.first.fill });
+    for (const item of data.items) {
+      if (rows.some((r) => r.url === item.url)) continue;
+      rows.push({ url: item.url, title: item.title, star: item.star, tab: item.tab });
+    }
+    if (!rows.length) { closeSuggest(); return; }
+    sel = 0;
+    suggestEl.replaceChildren(...rows.map((r, i) => {
+      const el = document.createElement("div");
+      el.className = "row";
+      const main = document.createElement("span");
+      main.className = "main";
+      const sub = document.createElement("span");
+      sub.className = "sub";
+      if (i === 0 && data.first) {
+        el.innerHTML = r.search ? LENS : GLOBE;
+        main.textContent = r.search ? r.text : r.url;
+        sub.textContent = r.search ? "— " + t("search") : "";
+      } else {
+        el.innerHTML = r.tab ? TABS : r.star ? STAR : CLOCK;
+        if (r.star) el.classList.add("star");
+        main.textContent = r.title || r.url;
+        sub.textContent = r.tab ? "— " + t("switchTab") : r.title ? "— " + r.url : "";
+      }
+      el.append(main, sub);
+      el.addEventListener("pointerdown", (e) => {
+        e.preventDefault();
+        go(i);
+      });
+      el.addEventListener("pointermove", () => { if (sel !== i) { sel = i; paintSel(); } });
+      return el;
+    }));
+    paintSel();
+    suggestEl.hidden = false;
+    // список под адресной строкой поверх панели закладок: панель растёт только на недостающее
+    const top = document.querySelector(".bar").getBoundingClientRect().bottom;
+    const field = $("address").getBoundingClientRect();
+    suggestEl.style.top = top + "px";
+    suggestEl.style.left = Math.round(field.left) + "px";
+    suggestEl.style.width = Math.round(field.width) + "px";
+    const base = marksEl.hidden ? top : marksEl.getBoundingClientRect().bottom;
+    // браузер вырезает окно только под списком: страница по бокам не закрыта
+    const r = suggestEl.getBoundingClientRect();
+    send({
+      cmd: "panelExtra",
+      px: Math.max(0, Math.ceil(r.bottom + 12 - base)),
+      rects: [[r.left - 12, r.top, r.width + 24, r.height + 12]],
+    });
+  }
+
+  function go(i) {
+    const r = rows[i];
+    // первая строка — то, что в поле: свой ввод или дописанный из истории адрес
+    if (r && r.tab) {
+      closeSuggest();
+      send({ cmd: "switchTab", id: r.tab });
+      address.blur();
+      show();
+      return;
+    }
+    let target = r ? r.url : address.value;
+    if (i === 0) target = r && r.fill && address.value === r.fill ? r.url : address.value;
+    closeSuggest();
+    send({ go: target });
+    address.blur();
+  }
+
+  address.addEventListener("input", (e) => {
+    deleting = e.inputType && e.inputType.startsWith("delete");
+    typed = address.value;
+    clearTimeout(timer);
+    if (!typed.trim()) { closeSuggest(); return; }
+    timer = setTimeout(() => send({ cmd: "suggest", text: typed }), 40);
+  });
+
+  function onSuggest(data) {
+    if (document.activeElement !== address || data.for !== typed) return;
+    // дописать адрес из истории, выделив дописанное
+    if (data.fill && !deleting && address.value === typed) {
+      address.value = data.fill;
+      address.setSelectionRange(typed.length, data.fill.length);
+    }
+    renderSuggest(data);
+  }
+
+  address.addEventListener("focus", () => address.select());
+  address.addEventListener("blur", () => closeSuggest());
+  address.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      go(sel);
+    } else if (e.key === "Escape") {
+      if (!suggestEl.hidden) { closeSuggest(); address.value = typed; return; }
+      address.blur();
+      show();
+      send({ cmd: "focusPage" });
+    } else if ((e.key === "ArrowDown" || e.key === "ArrowUp") && rows.length) {
+      e.preventDefault();
+      sel = (sel + (e.key === "ArrowDown" ? 1 : rows.length - 1)) % rows.length;
+      paintSel();
+      address.value = sel === 0 ? typed : rows[sel].url;
+    }
+  });
+  window.addEventListener("resize", show);
+  document.addEventListener("contextmenu", (e) => { if (e.target !== address) e.preventDefault(); });
+
+  translate();
+  send({ cmd: "ready" });
+</script>
+</body>
+</html>

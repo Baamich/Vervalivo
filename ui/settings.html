@@ -1,0 +1,1128 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title data-t="title"></title>
+<style>
+  :root {
+    --sky: #0e1322; --sky-2: #182038; --sky-3: #222b47; --line: #26304d;
+    --text: #e6e9f2; --dim: #8a93ad; --dawn: #f2a65a; --red: #e5484d;
+    color-scheme: dark;
+    --rail: #0a0e1a; --field: var(--sky); --font: "Segoe UI", sans-serif; --radius: 8px;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body { height: 100%; }
+  body { margin: 0; display: flex; background: var(--sky); color: var(--text); font: 14px "Segoe UI", sans-serif; }
+  /* меню разделов слева, как в документации Efirra */
+  nav {
+    width: 300px; flex: none; display: flex; flex-direction: column; gap: 10px;
+    padding: 22px 12px 16px 16px; border-right: 1px solid var(--line); background: var(--rail); overflow-y: auto;
+  }
+  nav h1 { font: 600 22px Bahnschrift, "Segoe UI", sans-serif; margin: 0 4px 4px; }
+  #find {
+    width: 100%; height: 34px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--line);
+    background: var(--sky-2); color: var(--text); font: inherit; outline: none;
+  }
+  #find:focus { border-color: var(--dawn); }
+  .group { border-radius: 10px; }
+  .gbtn {
+    width: 100%; display: flex; align-items: center; gap: 8px; height: 38px; padding: 0 10px;
+    border: 1px solid transparent; border-radius: 10px; background: none; color: var(--text);
+    font: 600 14px Bahnschrift, "Segoe UI", sans-serif; cursor: pointer; text-align: left;
+  }
+  .gbtn:hover { background: var(--sky-2); }
+  .gbtn svg { width: 14px; height: 14px; flex: none; fill: none; stroke: var(--dim); stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; transition: transform .15s; }
+  .group.open .gbtn { border-color: var(--line); }
+  .group.open .gbtn svg { transform: rotate(90deg); }
+  .subs { display: none; flex-direction: column; gap: 2px; margin: 6px 0 6px 14px; padding-left: 8px; border-left: 1px solid var(--line); }
+  .group.open .subs { display: flex; }
+  .sub {
+    display: block; width: 100%; padding: 7px 10px; border: 0; border-radius: 8px; background: none;
+    color: var(--text); text-align: left; font: inherit; cursor: pointer; box-shadow: inset 2px 0 transparent;
+  }
+  .sub:hover { background: var(--sky-2); }
+  .sub.on { background: #1d2a2a; box-shadow: inset 2px 0 var(--dawn); }
+  .sub b { display: block; font-weight: 500; font-size: 13.5px; }
+  .sub small { display: block; color: var(--dim); font-size: 12px; margin-top: 1px; }
+  .nothing { color: var(--dim); padding: 6px 10px; }
+  main { flex: 1; min-width: 0; overflow-y: auto; padding: 26px 32px 64px; scroll-behavior: smooth; }
+  .head { max-width: 760px; margin: 0 auto 18px; }
+  .head h2 { font: 600 24px Bahnschrift, "Segoe UI", sans-serif; margin: 0; }
+  .head p { color: var(--dim); margin: 4px 0 0; }
+  section { max-width: 760px; margin: 0 auto 16px; background: var(--sky-2); border: 1px solid var(--line); border-radius: 12px; padding: 18px 20px; scroll-margin-top: 16px; transition: border-color .3s; }
+  section.flash { border-color: var(--dawn); }
+  h2 { font: 600 15px Bahnschrift, "Segoe UI", sans-serif; margin: 0 0 4px; }
+  .hint { color: var(--dim); margin: 0 0 14px; line-height: 1.45; }
+  .choices { display: flex; flex-wrap: wrap; gap: 8px; }
+  .choice {
+    height: 34px; padding: 0 14px; border-radius: 8px; border: 1px solid var(--line);
+    background: var(--sky); color: var(--text); font: inherit; cursor: pointer;
+  }
+  .choice:hover { background: var(--sky-3); }
+  .choice.on { border-color: var(--dawn); color: var(--dawn); }
+  .line { display: flex; align-items: center; gap: 10px; margin-top: 10px; }
+  .line label { flex: 1; }
+  input[type=number] {
+    width: 90px; height: 32px; padding: 0 10px; border-radius: 8px;
+    border: 1px solid var(--line); background: var(--sky); color: var(--text); font: 14px Bahnschrift, "Segoe UI", sans-serif;
+  }
+  input:focus, select:focus { outline: none; border-color: var(--dawn); }
+  input[type=text] {
+    flex: 1; min-width: 0; height: 32px; padding: 0 10px; border-radius: 8px;
+    border: 1px solid var(--line); background: var(--sky); color: var(--text); font: inherit;
+  }
+  input[type=text]:disabled { opacity: .45; }
+  select {
+    height: 32px; padding: 0 8px; border-radius: 8px; border: 1px solid var(--line);
+    background: var(--sky); color: var(--text); font: 14px Bahnschrift, "Segoe UI", sans-serif;
+  }
+  button.danger {
+    height: 34px; padding: 0 14px; border-radius: 8px; border: 1px solid var(--line);
+    background: var(--sky); color: var(--red); font: inherit; cursor: pointer;
+  }
+  button.danger:hover { background: var(--sky-3); }
+  dialog {
+    background: var(--sky-2); color: var(--text); border: 1px solid var(--line); border-radius: 12px;
+    padding: 20px 22px; max-width: 380px;
+  }
+  dialog::backdrop { background: rgba(5, 8, 16, .6); }
+  dialog p { margin: 0 0 18px; line-height: 1.45; }
+  dialog .buttons { display: flex; justify-content: flex-end; gap: 8px; }
+  dialog button { height: 34px; padding: 0 14px; border-radius: 8px; border: 1px solid var(--line); background: var(--sky); color: var(--text); font: inherit; cursor: pointer; }
+  dialog .confirm { background: var(--red); border-color: var(--red); color: #fff; }
+  .saved { color: var(--dim); font-size: 12px; min-height: 16px; }
+  .ext { display: flex; align-items: center; gap: 10px; height: 40px; }
+  .ext img, .ext b { width: 20px; height: 20px; flex: none; }
+  .ext b { display: grid; place-items: center; border-radius: 4px; background: var(--sky-3); color: var(--dim); font: 600 11px Bahnschrift, sans-serif; }
+  .ext span { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .ext button { height: 30px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--sky); color: var(--red); font: inherit; cursor: pointer; }
+  #extList { margin-bottom: 12px; }
+  .perm { display: flex; align-items: center; gap: 10px; min-height: 40px; }
+  .perm .site { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .perm .what { color: var(--dim); white-space: nowrap; }
+  .perm .state { width: 110px; white-space: nowrap; }
+  .perm .state.allow { color: var(--dawn); }
+  .perm button { height: 30px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--sky); color: var(--text); font: inherit; cursor: pointer; }
+  /* светлая тема — последней: перебивает и цвета, заданные выше напрямую */
+  @media (prefers-color-scheme: light) {
+    :root {
+      --sky: #f3f5fa; --sky-2: #ffffff; --sky-3: #e7ebf3; --line: #d5dbe7;
+      --text: #1b2233; --dim: #5d6882; --dawn: #d9822b; color-scheme: light;
+    }
+    :root { --rail: #eceff6; }
+    .sub.on { background: #fff1e2; }
+  }
+  section { border-radius: calc(var(--radius) + 4px); }
+  .choice { border-radius: var(--radius); }
+  /* превью тем: ряд, листается вбок */
+  h3 { font: 600 13px var(--font); margin: 16px 0 8px; }
+  .themes { display: flex; gap: 12px; overflow-x: auto; padding: 2px 2px 10px; scroll-snap-type: x mandatory; }
+  .themes::-webkit-scrollbar { height: 8px; }
+  .themes::-webkit-scrollbar-thumb { background: var(--line); border-radius: 4px; }
+  .tcard { flex: none; width: 196px; scroll-snap-align: start; border: 0; background: none; padding: 0; text-align: left; color: var(--text); cursor: pointer; font: 13px var(--font); }
+  .tcard .mini { height: 112px; border-radius: 10px; overflow: hidden; display: grid; grid-template-columns: 18px 1fr; grid-template-rows: 13px 15px 1fr; box-shadow: 0 0 0 1px var(--line); }
+  .tcard.on .mini { box-shadow: 0 0 0 2px var(--dawn); }
+  .tcard span { display: block; margin-top: 6px; }
+  .tcard { position: relative; }
+  .tcard .pen {
+    position: absolute; top: 6px; right: 6px; width: 26px; height: 26px; border-radius: 8px;
+    display: grid; place-items: center; background: var(--sky-2); color: var(--text);
+    box-shadow: 0 0 0 1px var(--line); opacity: 0; transition: opacity .15s;
+  }
+  .tcard:hover .pen, .tcard .pen:focus-visible { opacity: 1; }
+  .tcard .pen svg { width: 14px; height: 14px; }
+  #themeEditor { margin-top: 14px; padding: 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--sky-2); }
+  #themeEditor .grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px 14px; margin-top: 10px; }
+  #themeEditor .grid label { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  #themeEditor input[type=color] { width: 42px; height: 26px; padding: 0; border: 1px solid var(--line); border-radius: 6px; background: none; }
+  #themeEditor .row2 { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; margin-top: 12px; }
+  #themeEditor .preview { width: 196px; }
+  #themeEditor .actions { display: flex; gap: 8px; margin-top: 14px; }
+  #themeEditor .actions .danger { margin-right: auto; }
+  .tcard.on span { color: var(--dawn); font-weight: 600; }
+  .mini .r { grid-row: 1 / 4; display: flex; flex-direction: column; align-items: center; gap: 4px; padding-top: 4px; }
+  .mini .r i { width: 10px; height: 10px; border-radius: 3px; }
+  .mini .s { display: flex; align-items: flex-end; gap: 2px; padding: 0 4px; }
+  .mini .s i { width: 36px; height: 10px; }
+  .mini .b { display: flex; align-items: center; padding: 0 5px; }
+  .mini .b i { flex: 1; height: 8px; border-radius: 4px; }
+  .mini .p { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; }
+  .mini .p .c { font-size: 15px; font-weight: 300; line-height: 1; }
+  .mini .p .t { display: flex; gap: 5px; }
+  .mini .p .t i { width: 20px; height: 18px; }
+  .howto { margin-top: 14px; color: var(--dim); }
+  .howto summary { cursor: pointer; color: var(--text); }
+  .howto ol { line-height: 1.5; padding-left: 20px; }
+  .howto pre { background: var(--sky); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; color: var(--text); font: 12px Consolas, monospace; overflow-x: auto; user-select: text; }
+  /* тема: шрифт и скругление */
+  body, button, input, select, textarea, h1, h2 { font-family: var(--font); }
+</style>
+</head>
+<body>
+<nav>
+  <h1 data-t="title"></h1>
+  <input id="find" type="search" spellcheck="false" data-tp="findPh">
+  <div id="groups"></div>
+</nav>
+<main id="content">
+  <div class="head"><h2 id="groupTitle"></h2><p id="groupHint"></p></div>
+
+  <section id="s-lang" data-g="main" data-sub="subLang">
+    <h2 data-t="langTitle"></h2>
+    <div class="choices" id="langs">
+      <button class="choice" data-lang="auto" data-t="langAuto"></button>
+      <button class="choice" data-lang="ru">Русский</button>
+      <button class="choice" data-lang="en">English</button>
+    </div>
+  </section>
+
+  <section id="s-theme" data-g="main" data-sub="subTheme">
+    <h2 data-t="themeTitle"></h2>
+    <p class="hint" data-t="themeHint"></p>
+    <div class="choices" id="themes">
+      <button class="choice" data-theme="dark" data-t="themeDark"></button>
+      <button class="choice" data-theme="light" data-t="themeLight"></button>
+      <button class="choice" data-theme="auto" data-t="themeAuto"></button>
+    </div>
+    <h3 data-t="themeLightTitle"></h3>
+    <div class="themes" id="themesLight"></div>
+    <h3 data-t="themeDarkTitle"></h3>
+    <div class="themes" id="themesDark"></div>
+    <div id="themeEditor" hidden>
+      <h3 id="teTitle"></h3>
+      <div class="row2">
+        <label><span data-t="teName"></span> <input type="text" id="teName" maxlength="40"></label>
+        <div class="tcard preview" id="tePreview"></div>
+      </div>
+      <div class="grid" id="teColors"></div>
+      <div class="row2">
+        <label><span data-t="teFont"></span> <input type="text" id="teFont" maxlength="80" list="teFonts"></label>
+        <datalist id="teFonts">
+          <option value="Segoe UI"><option value="Bahnschrift"><option value="Arial"><option value="Verdana">
+          <option value="Tahoma"><option value="Calibri"><option value="Georgia"><option value="Consolas">
+        </datalist>
+        <label><span data-t="teRadius"></span> <input type="range" id="teRadius" min="0" max="24"> <b id="teRadiusValue"></b></label>
+        <label><span data-t="teTab"></span> <select id="teTab"></select></label>
+      </div>
+      <div class="actions">
+        <button class="choice danger" id="teRemove" data-t="teRemove"></button>
+        <button class="choice" id="teCancel" data-t="teCancel"></button>
+        <button class="choice on" id="teSave" data-t="teSave"></button>
+      </div>
+    </div>
+    <div class="choices" style="margin-top:12px">
+      <button class="choice" id="themeFolder" data-t="themeFolder"></button>
+      <button class="choice" id="themeReload" data-t="themeReload"></button>
+    </div>
+    <details class="howto">
+      <summary data-t="themeHowTitle"></summary>
+      <ol>
+        <li data-t="themeHow1"></li>
+        <li data-t="themeHow2"></li>
+        <li data-t="themeHow3"></li>
+      </ol>
+      <pre id="themeExample"></pre>
+      <p class="hint" data-t="themeHowFields"></p>
+    </details>
+  </section>
+
+  <section id="s-tz" data-g="main" data-sub="subTz">
+    <h2 data-t="tzTitle"></h2>
+    <p class="hint" data-t="tzHint"></p>
+    <div class="line">
+      <select id="tz" style="flex:1;min-width:0"></select>
+      <span class="saved" id="tzNow"></span>
+    </div>
+  </section>
+
+  <section id="s-start" data-g="main" data-sub="subStart">
+    <h2 data-t="startTitle"></h2>
+    <div class="choices" id="startups">
+      <button class="choice" data-startup="restore" data-t="startRestore"></button>
+      <button class="choice" data-startup="newtab" data-t="startNewtab"></button>
+      <button class="choice" data-startup="page" data-t="startPage"></button>
+    </div>
+    <div class="line">
+      <input id="startPage" type="text" spellcheck="false" data-tp="startPageHint">
+    </div>
+  </section>
+
+  <section id="s-search" data-g="main" data-sub="subSearch">
+    <h2 data-t="searchTitle"></h2>
+    <p class="hint" data-t="searchHint"></p>
+    <div class="choices" id="engines"></div>
+    <div class="line" id="customLine" hidden>
+      <input id="customSearch" type="text" spellcheck="false" data-tp="customPh">
+    </div>
+    <div class="saved" id="customNote"></div>
+  </section>
+
+  <section id="s-zoom" data-g="tabs" data-sub="subZoom">
+    <h2 data-t="zoomTitle"></h2>
+    <div class="line">
+      <label for="zoom" data-t="zoomLabel"></label>
+      <select id="zoom"></select>
+    </div>
+  </section>
+
+  <section id="s-dl" data-g="dl" data-sub="subDl">
+    <h2 data-t="dlTitle"></h2>
+    <p class="hint" id="dlPath"></p>
+    <div class="choices">
+      <button class="choice" id="dlPick" data-t="dlPick"></button>
+      <button class="choice" id="dlReset" data-t="dlReset"></button>
+    </div>
+  </section>
+
+  <section id="s-mem" data-g="tabs" data-sub="subMem">
+    <h2 data-t="memTitle"></h2>
+    <p class="hint" data-t="memHint"></p>
+    <h2 data-t="spacesTitle" style="margin-top:14px"></h2>
+    <div id="spaceList"></div>
+    <h2 data-t="neverTitle" style="margin-top:14px"></h2>
+    <div id="neverList"></div>
+    <h2 data-t="uaTitle" style="margin-top:14px"></h2>
+    <p class="hint" data-t="uaHint"></p>
+    <div class="choices">
+      <button class="choice" data-ua="chrome" data-t="uaChrome"></button>
+      <button class="choice" data-ua="edge" data-t="uaEdge"></button>
+    </div>
+    <h2 data-t="fpsTitle" style="margin-top:14px"></h2>
+    <p class="hint" data-t="fpsHint"></p>
+    <div class="choices">
+      <button class="choice" data-fps="60" data-t="fps60"></button>
+      <button class="choice" data-fps="max" data-t="fpsMax"></button>
+    </div>
+    <div class="saved" id="saved"></div>
+  </section>
+
+  <section id="s-perm" data-g="privacy" data-sub="subPerm">
+    <h2 data-t="permTitle"></h2>
+    <p class="hint" data-t="permHint"></p>
+    <div id="permList"></div>
+  </section>
+
+  <section id="s-ext" data-g="ext" data-sub="subExt">
+    <h2 data-t="extTitle"></h2>
+    <p class="hint" data-t="extHint"></p>
+    <div id="extList"></div>
+    <button class="choice" id="extFolder" data-t="extFolder"></button>
+  </section>
+
+  <section id="s-default" data-g="move" data-sub="subDefault">
+    <h2 data-t="defaultTitle"></h2>
+    <p class="hint" data-t="defaultHint"></p>
+    <button class="choice" id="makeDefault" data-t="makeDefault"></button>
+    <div class="saved" id="defaultDone"></div>
+  </section>
+
+  <section id="s-import" data-g="move" data-sub="subImport">
+    <h2 data-t="importTitle"></h2>
+    <p class="hint" data-t="importHint"></p>
+    <div class="choices" id="sources"></div>
+    <div class="saved" id="importDone"></div>
+  </section>
+
+  <section id="s-about" data-g="about" data-sub="subAbout">
+    <h2 data-t="aboutTitle"></h2>
+    <p class="hint" id="aboutVersion"></p>
+    <p class="hint" id="updateState"></p>
+    <div class="choices">
+      <button class="choice" id="updateCheck" data-t="updateCheck"></button>
+      <button class="choice" id="updateApply" data-t="updateApply" hidden></button>
+    </div>
+    <pre id="updateNotes" hidden></pre>
+    <p class="hint" data-t="aboutLicense"></p>
+  </section>
+
+  <section id="s-data" data-g="privacy" data-sub="subData">
+    <h2 data-t="dataTitle"></h2>
+    <p class="hint" data-t="dataHint"></p>
+    <div class="choices">
+      <button class="danger" id="clear" data-t="clearHistory"></button>
+      <button class="choice" id="clearCache" data-t="clearCache"></button>
+      <button class="danger" id="clearSite" data-t="clearSite"></button>
+    </div>
+    <div class="saved" id="cleared"></div>
+  </section>
+</main>
+<dialog id="ask">
+  <p id="askText"></p>
+  <div class="buttons">
+    <button id="no" data-t="cancel"></button>
+    <button id="yes" class="confirm"></button>
+  </div>
+</dialog>
+<script>
+  // тема: цвета, шрифт и скругление приходят от браузера (тёмная и светлая — по prefers-color-scheme)
+  let themeVars = null;
+  const THEME_KEYS = { sky: "--sky", sky2: "--sky-2", sky3: "--sky-3", line: "--line", text: "--text", dim: "--dim",
+    accent: "--dawn", rail: "--rail", field: "--field", font: "--font", radius: "--radius" };
+  function applyTheme(next) {
+    if (next) themeVars = next;
+    if (!themeVars) return;
+    const light = matchMedia("(prefers-color-scheme: light)").matches;
+    const v = themeVars[light ? "light" : "dark"] || {};
+    const st = document.documentElement.style;
+    for (const [k, css] of Object.entries(THEME_KEYS)) {
+      if (v[k] === undefined) { st.removeProperty(css); continue; }
+      const value = k === "radius" ? v[k] + "px"
+        : k === "font" ? v[k].split(",").map((f) => '"' + f.trim() + '"').join(", ") + ', "Segoe UI", sans-serif'
+        : v[k];
+      st.setProperty(css, value);
+    }
+    document.documentElement.dataset.tab = v.tab || "";
+  }
+  matchMedia("(prefers-color-scheme: light)").addEventListener("change", () => applyTheme());
+
+  const WORDS = {
+    ru: {
+      title: "Настройки",
+      findPh: "Поиск по настройкам",
+      findNone: "Ничего не нашлось",
+      gMain: "Основные", gMainHint: "Язык, время, запуск и поиск",
+      gTabs: "Вкладки и память", gTabsHint: "Масштаб, сон и выгрузка вкладок",
+      gDl: "Загрузки", gDlHint: "Куда сохраняются файлы",
+      gPrivacy: "Конфиденциальность", gPrivacyHint: "Разрешения сайтов и очистка данных",
+      gExt: "Расширения", gExtHint: "Установленные расширения",
+      gMove: "Переезд", gMoveHint: "Основной браузер и перенос из других",
+      gAbout: "О Vervalivo", gAboutHint: "Версия и обновление",
+      subAbout: "Версия, проверка обновлений",
+      aboutTitle: "Обновление", aboutVersion: "Vervalivo {v}",
+      aboutLicense: "Открытый код под лицензией MIT. Страницы показывает Microsoft Edge WebView2. Внутри: webview2-com, windows-rs, serde_json (MIT или Apache-2.0), rusqlite (MIT) и SQLite (общественное достояние).",
+      updateCheck: "Проверить", updateApply: "Перезапустить и обновить",
+      upIdle: "Проверяется раз за запуск, само.", upChecking: "Проверяется…", upLatest: "Это последняя версия.",
+      upReady: "Скачана версия {v}: перезапустится с теми же вкладками.", upError: "Не получилось: {e}",
+      upDev: "Сборка разработки не обновляется сама.",
+      subSearch: "Поисковик для адресной строки",
+      subLang: "Язык Vervalivo и своих страниц",
+      subTz: "Часы на новой вкладке и время в истории",
+      subStart: "Что открыть при запуске",
+      subZoom: "Масштаб страниц по умолчанию",
+      subMem: "Сон вкладок и сайты-исключения",
+      subDl: "Папка для загрузок",
+      subPerm: "Камера, микрофон, уведомления…",
+      subData: "История, кэш, cookie",
+      subExt: "Включить, выключить, удалить",
+      subDefault: "Открывать ссылки в Vervalivo",
+      subImport: "Закладки и история из Opera GX, Chrome…",
+      themeTitle: "Тема",
+      teEdit: "Изменить тему", teEditBuiltin: "Изменить «{name}» — сохранится как своя тема, встроенная останется",
+      teEditOwn: "Изменить «{name}»", teName: "Имя", teFont: "Шрифт", teRadius: "Скругление", teTab: "Вкладки",
+      teSave: "Сохранить", teCancel: "Отмена", teRemove: "Удалить", teRemoveSure: "Нажми ещё раз, чтобы удалить",
+      teCopy: "{name} (моя)",
+      cSky: "Фон", cSky2: "Панели", cSky3: "Выделение", cLine: "Линии", cText: "Текст", cDim: "Тусклый текст",
+      cAccent: "Акцент", cRail: "Левая панель", cField: "Поля ввода",
+      tabLift: "Приподнятые", tabPill: "Таблетки", tabLine: "Черта снизу", tabNotch: "Скошенные", tabBlock: "Блоки", tabMark: "Метка",
+      themeHint: "Для Vervalivo и сайтов: сайты, которые умеют тёмную и светлую тему, переключаются сами.",
+      themeDark: "Тёмная", themeLight: "Светлая", themeAuto: "Как в Windows",
+      themeLightTitle: "Светлая тема", themeDarkTitle: "Тёмная тема",
+      themeFolder: "Открыть папку тем", themeReload: "Обновить список",
+      themeHowTitle: "Как сделать свою тему",
+      themeHow1: "Нажмите «Открыть папку тем» и создайте там файл, например my.json (в Блокноте: «Сохранить как», тип «Все файлы»).",
+      themeHow2: "Вставьте пример ниже и поменяйте цвета на свои. Цвет — #rrggbb; dark: true — тёмная тема, false — светлая.",
+      themeHow3: "Нажмите «Обновить список»: тема появится в своём ряду. Битые значения пропускаются, остальное работает.",
+      themeHowFields: "Поля: sky — фон, sky2 — панели и карточки, sky3 — наведение, line — линии, text — текст, dim — подписи, accent — акцент, rail — колонка слева, field — строка адреса, font — шрифт из установленных в Windows, radius — скругление 0–24, tab — форма вкладок: lift, pill, line, notch, block, mark.",
+      subTheme: "Тёмная или светлая — для Vervalivo и сайтов",
+      tzTitle: "Часовой пояс",
+      tzHint: "Для часов на новой вкладке и времени в истории. Сайты видят пояс Windows.",
+      tzAuto: "Как в Windows",
+      tzNow: "Сейчас {t}",
+      searchTitle: "Поиск в адресной строке",
+      searchHint: "Что ввели не как адрес, ищется здесь.",
+      langTitle: "Язык",
+      langAuto: "Как в Windows",
+      customEngine: "Свой",
+      customPh: "Адрес поиска, %s — место запроса: https://example.com/search?q=%s",
+      customBad: "Нужен адрес http(s) с %s на месте запроса",
+      startTitle: "При запуске",
+      startRestore: "Вкладки прошлого раза",
+      startNewtab: "Новая вкладка",
+      startPage: "Своя страница",
+      startPageHint: "Адрес, например ya.ru",
+      dlTitle: "Загрузки",
+      dlWindows: "Папка «Загрузки» Windows",
+      dlPick: "Выбрать папку",
+      dlReset: "Как в Windows",
+      zoomTitle: "Масштаб страниц",
+      zoomLabel: "По умолчанию (Ctrl+0 возвращает к нему)",
+      memTitle: "Память и сон вкладок",
+      uaTitle: "Как представляться",
+      uaHint: "Сайты и расширения видят Vervalivo как Chrome: кнопки и страницы «для Chrome», без логотипа Edge. «Edge» — как сам движок WebView2. Меняется после перезапуска Vervalivo.",
+      uaChrome: "Chrome",
+      uaEdge: "Edge",
+      fpsTitle: "Плавность страниц",
+      fpsHint: "60 кадров в секунду — анимированные страницы тратят на треть меньше процессора на экране 120 Гц. Прокрутка и видео остаются плавными. Меняется после перезапуска Vervalivo.",
+      fps60: "60 кадров",
+      fpsMax: "Как у экрана",
+      memHint: "Вкладка, которую не открывали, засыпает: замирает и отдаёт память, а при открытии показывает экран сна — проснётся по кнопке, без лишней загрузки. Позже выгружается совсем. Время сна у каждого пространства своё: правый щелчок по нему на панели слева. Вкладки со звуком не засыпают.",
+      spacesTitle: "Сон по пространствам",
+      spaceMain: "Основное",
+      spaceSleep: "Сон через, мин",
+      spaceDiscard: "Выгрузка, мин (0 — никогда)",
+      neverTitle: "Не усыплять эти сайты",
+      neverNone: "Пока нет. Добавить — кнопкой «Не усыплять» на экране сна.",
+      neverRemove: "Убрать",
+      saved: "Сохранено",
+      dataTitle: "Данные",
+      dataHint: "История и закладки хранятся только на этом компьютере.",
+      clearHistory: "Очистить историю",
+      clearAsk: "Удалить всю историю посещений? Вернуть её будет нельзя.",
+      cancel: "Отмена",
+      clearCache: "Очистить кэш",
+      clearSite: "Удалить cookie и данные сайтов",
+      clearSiteAsk: "Удалить cookie и данные всех сайтов? Вы выйдете из всех аккаунтов на сайтах. Закладки, история и расширения останутся.",
+      clearedCache: "Кэш очищен",
+      clearedSite: "Cookie и данные сайтов удалены",
+      clearFail: "Не получилось очистить",
+      permTitle: "Разрешения сайтов",
+      permHint: "Что вы разрешили или запретили сайтам. «Сбросить» — сайт спросит снова.",
+      permNone: "Сайты ещё ничего не спрашивали",
+      permAllowed: "Разрешено",
+      permBlocked: "Запрещено",
+      permReset: "Сбросить",
+      perm_mic: "Микрофон",
+      perm_camera: "Камера",
+      perm_location: "Местоположение",
+      perm_notifications: "Уведомления",
+      perm_sensors: "Датчики движения",
+      perm_clipboard: "Чтение буфера обмена",
+      perm_downloads: "Скачивание нескольких файлов",
+      perm_files: "Изменение файлов",
+      perm_autoplay: "Автозапуск со звуком",
+      perm_fonts: "Шрифты компьютера",
+      perm_midi: "MIDI-устройства",
+      perm_windows: "Окна на всех экранах",
+      perm_other: "Особое разрешение",
+      extTitle: "Расширения",
+      extHint: "Ставятся со страницы расширения в Chrome Web Store кнопкой «Установить в Vervalivo» или распакованной папкой в папку расширений.",
+      extFolder: "Открыть папку расширений",
+      extRemove: "Удалить",
+      extOff: "Выключить",
+      extUpdate: "обновится при перезапуске",
+      extOn: "Включить",
+      extNone: "Расширений нет",
+      defaultTitle: "Браузер по умолчанию",
+      defaultHint: "Vervalivo запишет себя в список браузеров Windows и откроет «Приложения по умолчанию»: там выберите Vervalivo в строке «Веб-браузер».",
+      makeDefault: "Сделать основным",
+      defaultOk: "Готово: выберите Vervalivo в открывшемся окне Windows",
+      defaultFail: "Не получилось записать в реестр",
+      importTitle: "Перенос из другого браузера",
+      importHint: "Закладки и история переносятся с этого компьютера, никуда не отправляются. Пароли браузеры отдают только сами: выгрузите их в CSV в старом браузере.",
+      importNone: "Других браузеров не нашлось",
+      importDone: "Перенесено: закладок {b}, адресов истории {h}",
+    },
+    en: {
+      title: "Settings",
+      findPh: "Search settings",
+      findNone: "Nothing found",
+      gMain: "General", gMainHint: "Language, time, startup and search",
+      gTabs: "Tabs and memory", gTabsHint: "Zoom, sleeping and unloading tabs",
+      gDl: "Downloads", gDlHint: "Where files are saved",
+      gPrivacy: "Privacy", gPrivacyHint: "Site permissions and clearing data",
+      gExt: "Extensions", gExtHint: "Installed extensions",
+      gMove: "Moving in", gMoveHint: "Default browser and importing from others",
+      gAbout: "About Vervalivo", gAboutHint: "Version and updates",
+      subAbout: "Version, update check",
+      aboutTitle: "Updates", aboutVersion: "Vervalivo {v}",
+      aboutLicense: "Open source under the MIT license. Pages are shown by Microsoft Edge WebView2. Inside: webview2-com, windows-rs, serde_json (MIT or Apache-2.0), rusqlite (MIT) and SQLite (public domain).",
+      updateCheck: "Check", updateApply: "Restart and update",
+      upIdle: "Checked once per launch, on its own.", upChecking: "Checking…", upLatest: "This is the latest version.",
+      upReady: "Version {v} is downloaded: restarts with the same tabs.", upError: "Failed: {e}",
+      upDev: "A development build does not update itself.",
+      subSearch: "Search engine for the address bar",
+      subLang: "Language of Vervalivo and its pages",
+      subTz: "New tab clock and history times",
+      subStart: "What opens on startup",
+      subZoom: "Default page zoom",
+      subMem: "Sleeping tabs and exceptions",
+      subDl: "Downloads folder",
+      subPerm: "Camera, microphone, notifications…",
+      subData: "History, cache, cookies",
+      subExt: "Turn on, off, remove",
+      subDefault: "Open links in Vervalivo",
+      subImport: "Bookmarks and history from Opera GX, Chrome…",
+      themeTitle: "Theme",
+      themeHint: "For Vervalivo and sites: sites that have dark and light themes switch on their own.",
+      themeDark: "Dark", themeLight: "Light", themeAuto: "Same as Windows",
+      themeLightTitle: "Light theme", themeDarkTitle: "Dark theme",
+      themeFolder: "Open themes folder", themeReload: "Refresh list",
+      teEdit: "Edit theme", teEditBuiltin: "Edit “{name}” — saved as your own theme, the built-in one stays",
+      teEditOwn: "Edit “{name}”", teName: "Name", teFont: "Font", teRadius: "Rounding", teTab: "Tabs",
+      teSave: "Save", teCancel: "Cancel", teRemove: "Remove", teRemoveSure: "Click again to remove",
+      teCopy: "{name} (mine)",
+      cSky: "Background", cSky2: "Panels", cSky3: "Selection", cLine: "Lines", cText: "Text", cDim: "Dim text",
+      cAccent: "Accent", cRail: "Left rail", cField: "Inputs",
+      tabLift: "Raised", tabPill: "Pills", tabLine: "Underline", tabNotch: "Slanted", tabBlock: "Blocks", tabMark: "Marker",
+      themeHowTitle: "How to make your own theme",
+      themeHow1: "Click “Open themes folder” and create a file there, for example my.json (in Notepad: Save as, type All files).",
+      themeHow2: "Paste the example below and change the colors. A color is #rrggbb; dark: true is a dark theme, false a light one.",
+      themeHow3: "Click “Refresh list”: the theme shows up in its row. Broken values are skipped, the rest still works.",
+      themeHowFields: "Fields: sky — background, sky2 — bars and cards, sky3 — hover, line — lines, text — text, dim — captions, accent — accent, rail — left column, field — address bar, font — any font installed in Windows, radius — rounding 0–24, tab — tab shape: lift, pill, line, notch, block, mark.",
+      subTheme: "Dark or light — for Vervalivo and sites",
+      tzTitle: "Time zone",
+      tzHint: "For the new tab clock and history times. Sites see the Windows time zone.",
+      tzAuto: "Same as Windows",
+      tzNow: "Now {t}",
+      searchTitle: "Address bar search",
+      searchHint: "Anything typed that is not an address is searched here.",
+      langTitle: "Language",
+      langAuto: "Same as Windows",
+      customEngine: "Custom",
+      customPh: "Search address, %s marks the query: https://example.com/search?q=%s",
+      customBad: "Needs an http(s) address with %s where the query goes",
+      startTitle: "On startup",
+      startRestore: "Tabs from last time",
+      startNewtab: "New tab",
+      startPage: "A page of my own",
+      startPageHint: "Address, for example example.com",
+      dlTitle: "Downloads",
+      dlWindows: "The Windows Downloads folder",
+      dlPick: "Choose folder",
+      dlReset: "Same as Windows",
+      zoomTitle: "Page zoom",
+      zoomLabel: "Default (Ctrl+0 returns to it)",
+      memTitle: "Memory and sleeping tabs",
+      uaTitle: "Identify as",
+      uaHint: "Sites and extensions see Vervalivo as Chrome: buttons and pages \"for Chrome\", no Edge logo. \"Edge\" is how the WebView2 engine identifies itself. Takes effect after Vervalivo restarts.",
+      uaChrome: "Chrome",
+      uaEdge: "Edge",
+      fpsTitle: "Page smoothness",
+      fpsHint: "60 frames per second: animated pages use a third less CPU on a 120 Hz screen. Scrolling and video stay smooth. Takes effect after Vervalivo restarts.",
+      fps60: "60 frames",
+      fpsMax: "Like the screen",
+      memHint: "A tab you have not opened goes to sleep: it freezes and gives memory back, and when opened shows a sleep screen — it wakes on a button press, with no surprise reload. Later it is unloaded completely. Each space has its own sleep time: right-click it on the left panel. Tabs playing sound never sleep.",
+      spacesTitle: "Sleep by space",
+      spaceMain: "Main",
+      spaceSleep: "Sleep after, min",
+      spaceDiscard: "Unload, min (0 = never)",
+      neverTitle: "Never put these sites to sleep",
+      neverNone: "None yet. Add one with “Never sleep” on the sleep screen.",
+      neverRemove: "Remove",
+      saved: "Saved",
+      dataTitle: "Data",
+      dataHint: "History and bookmarks are stored only on this computer.",
+      clearHistory: "Clear history",
+      clearAsk: "Delete all browsing history? This cannot be undone.",
+      cancel: "Cancel",
+      clearCache: "Clear cache",
+      clearSite: "Delete cookies and site data",
+      clearSiteAsk: "Delete cookies and data of all sites? You will be signed out of every site. Bookmarks, history and extensions stay.",
+      clearedCache: "Cache cleared",
+      clearedSite: "Cookies and site data deleted",
+      clearFail: "Could not clear",
+      permTitle: "Site permissions",
+      permHint: "What you allowed or blocked for sites. Reset makes the site ask again.",
+      permNone: "No site has asked yet",
+      permAllowed: "Allowed",
+      permBlocked: "Blocked",
+      permReset: "Reset",
+      perm_mic: "Microphone",
+      perm_camera: "Camera",
+      perm_location: "Location",
+      perm_notifications: "Notifications",
+      perm_sensors: "Motion sensors",
+      perm_clipboard: "Reading the clipboard",
+      perm_downloads: "Several downloads",
+      perm_files: "Editing files",
+      perm_autoplay: "Autoplay with sound",
+      perm_fonts: "Local fonts",
+      perm_midi: "MIDI devices",
+      perm_windows: "Windows on all screens",
+      perm_other: "Special permission",
+      extTitle: "Extensions",
+      extHint: "Install them from an extension's Chrome Web Store page with the Add to Vervalivo button, or put an unpacked folder into the extensions folder.",
+      extFolder: "Open extensions folder",
+      extRemove: "Remove",
+      extOff: "Turn off",
+      extUpdate: "updates on restart",
+      extOn: "Turn on",
+      extNone: "No extensions",
+      defaultTitle: "Default browser",
+      defaultHint: "Vervalivo adds itself to the Windows browser list and opens Default apps: pick Vervalivo under Web browser there.",
+      makeDefault: "Make default",
+      defaultOk: "Done: pick Vervalivo in the Windows window that opened",
+      defaultFail: "Could not write to the registry",
+      importTitle: "Import from another browser",
+      importHint: "Bookmarks and history are copied on this computer and never sent anywhere. Browsers only give out passwords themselves: export them to CSV in the old browser.",
+      importNone: "No other browsers found",
+      importDone: "Imported: {b} bookmarks, {h} history addresses",
+    },
+  };
+  const sys = navigator.language.toLowerCase().startsWith("ru") ? "ru" : "en";
+  let lang = sys;
+  const t = (k) => WORDS[lang][k] ?? WORDS.en[k] ?? k;
+  const $ = (id) => document.getElementById(id);
+  const send = (msg) => window.chrome.webview.postMessage(msg);
+  let settings = null;
+  let customOpen = false;
+  let engines = [];
+  let timer = 0;
+
+  function translate() {
+    for (const el of document.querySelectorAll("[data-t]")) el.textContent = t(el.dataset.t);
+    for (const el of document.querySelectorAll("[data-tp]")) el.placeholder = t(el.dataset.tp);
+    document.title = t("title");
+    renderNav();
+    fillZones();
+  }
+
+  function render() {
+    if (!settings) return;
+    const custom = document.createElement("button");
+    custom.className = "choice" + (settings.search === "custom" || customOpen ? " on" : "");
+    custom.textContent = t("customEngine");
+    custom.onclick = () => {
+      customOpen = true;
+      if (settings.customSearch) set({ search: "custom" });
+      render();
+      $("customSearch").focus();
+    };
+    $("engines").replaceChildren(...engines.map((e) => {
+      const b = document.createElement("button");
+      b.className = "choice" + ((settings.search || "google") === e.key && !customOpen ? " on" : "");
+      b.textContent = e.name;
+      b.onclick = () => { customOpen = false; set({ search: e.key }); };
+      return b;
+    }), custom);
+    $("customLine").hidden = !(settings.search === "custom" || customOpen);
+    if (document.activeElement !== $("customSearch")) $("customSearch").value = settings.customSearch || "";
+    for (const b of document.querySelectorAll("[data-lang]")) b.classList.toggle("on", b.dataset.lang === settings.lang);
+    for (const b of document.querySelectorAll("[data-theme]")) b.classList.toggle("on", b.dataset.theme === (settings.theme || "dark"));
+    renderThemes();
+    for (const b of document.querySelectorAll("[data-startup]")) b.classList.toggle("on", b.dataset.startup === settings.startup);
+    for (const b of document.querySelectorAll("[data-fps]")) b.classList.toggle("on", (b.dataset.fps === "60") === (settings.fps60 !== false));
+    for (const b of document.querySelectorAll("[data-ua]")) b.classList.toggle("on", (b.dataset.ua === "chrome") === (settings.siteChrome !== false));
+    $("startPage").disabled = settings.startup !== "page";
+    if (document.activeElement !== $("tz")) { $("tz").value = settings.timezone || ""; showTzNow(); }
+    if (document.activeElement !== $("startPage")) $("startPage").value = settings.startPage;
+    // масштаб колесом бывает и не из списка (33 %, 90 %…): тогда добавляем его
+    if (![...$("zoom").options].some((o) => o.value === String(settings.zoom))) {
+      const opt = Object.assign(document.createElement("option"), { value: settings.zoom, textContent: settings.zoom + " %" });
+      const after = [...$("zoom").options].find((o) => Number(o.value) > settings.zoom);
+      $("zoom").insertBefore(opt, after || null);
+    }
+    $("zoom").value = String(settings.zoom);
+    $("dlPath").textContent = settings.downloadDir || t("dlWindows");
+    $("dlReset").hidden = !settings.downloadDir;
+    const never = settings.neverSleep || [];
+    $("neverList").replaceChildren(...(never.length ? never.map((host) => {
+      const row = document.createElement("div");
+      row.className = "ext";
+      const n = document.createElement("span");
+      n.textContent = host;
+      const rm = document.createElement("button");
+      rm.textContent = t("neverRemove");
+      rm.onclick = () => set({ neverSleep: never.filter((h) => h !== host) });
+      row.append(n, rm);
+      return row;
+    }) : [Object.assign(document.createElement("p"), { className: "hint", textContent: t("neverNone") })]));
+  }
+
+  function set(values) {
+    send({ cmd: "setSettings", values });
+  }
+
+  window.chrome.webview.addEventListener("message", (e) => {
+    const msg = e.data;
+    if (msg.themeVars) applyTheme(msg.themeVars);
+    if (msg.lang) { lang = msg.lang === "auto" ? sys : (WORDS[msg.lang] ? msg.lang : lang); translate(); }
+    if (msg.engines) engines = msg.engines;
+    if (msg.extensions) {
+      const list = msg.extensions;
+      $("extList").replaceChildren(...(list.length ? list.map((x) => {
+        const row = document.createElement("div");
+        row.className = "ext";
+        if (x.icon) { const i = document.createElement("img"); i.src = x.icon; row.append(i); }
+        else { const b = document.createElement("b"); b.textContent = (x.name || "?").charAt(0); row.append(b); }
+        const n = document.createElement("span");
+        n.textContent = x.name + (x.update ? " · " + t("extUpdate") : "");
+        if (!x.enabled) { row.style.opacity = ".55"; }
+        const toggle = document.createElement("button");
+        toggle.textContent = t(x.enabled ? "extOff" : "extOn");
+        toggle.style.color = "var(--text)";
+        toggle.onclick = () => {
+          x.enabled = !x.enabled;
+          send({ cmd: "extEnable", id: x.id, on: x.enabled });
+          send({ cmd: "extensions" });
+        };
+        const rm = document.createElement("button");
+        rm.textContent = t("extRemove");
+        rm.onclick = () => { send({ cmd: "extRemove", id: x.id }); row.remove(); };
+        row.append(n, toggle, rm);
+        return row;
+      }) : [Object.assign(document.createElement("p"), { className: "hint", textContent: t("extNone") })]));
+    }
+    if (msg.permissions) {
+      const list = msg.permissions.slice().sort((a, b) => a.origin.localeCompare(b.origin) || a.kind.localeCompare(b.kind));
+      $("permList").replaceChildren(...(list.length ? list.map((p) => {
+        const row = document.createElement("div");
+        row.className = "perm";
+        const site = document.createElement("span");
+        site.className = "site";
+        site.textContent = p.origin.replace(/^https:\/\//, "").replace(/\/$/, "");
+        site.title = p.origin;
+        const what = document.createElement("span");
+        what.className = "what";
+        what.textContent = t("perm_" + p.kind);
+        const state = document.createElement("span");
+        state.className = "state" + (p.allow ? " allow" : "");
+        state.textContent = t(p.allow ? "permAllowed" : "permBlocked");
+        const reset = document.createElement("button");
+        reset.textContent = t("permReset");
+        reset.onclick = () => { reset.disabled = true; send({ cmd: "permissionReset", origin: p.origin, kind: p.kind }); };
+        row.append(site, what, state, reset);
+        return row;
+      }) : [Object.assign(document.createElement("p"), { className: "hint", textContent: t("permNone") })]));
+    }
+    if (msg.sources) {
+      $("sources").replaceChildren(...msg.sources.map((s) => {
+        const b = document.createElement("button");
+        b.className = "choice";
+        b.textContent = s.name;
+        b.onclick = () => { b.disabled = true; send({ cmd: "import", key: s.key }); };
+        return b;
+      }));
+      if (!msg.sources.length) $("importDone").textContent = t("importNone");
+    }
+    if (msg.imported) {
+      $("importDone").textContent = t("importDone").replace("{b}", msg.imported.bookmarks).replace("{h}", msg.imported.history);
+    }
+    if (msg.cleared) $("cleared").textContent = t(msg.ok ? (msg.cleared === "cache" ? "clearedCache" : "clearedSite") : "clearFail");
+    if ("madeDefault" in msg) $("defaultDone").textContent = t(msg.madeDefault ? "defaultOk" : "defaultFail");
+    if (msg.spaces) renderSpaces(msg.spaces);
+    if (msg.update) renderUpdate(msg);
+    if (msg.themes) { themes = msg.themes; renderThemes(); }
+    if (msg.settings) {
+      const first = !settings;
+      settings = msg.settings;
+      render();
+      if (!first) {
+        $("saved").textContent = t("saved");
+        clearTimeout(timer);
+        timer = setTimeout(() => { $("saved").textContent = ""; }, 1500);
+      }
+    }
+  });
+
+  for (const b of document.querySelectorAll("[data-lang]")) b.onclick = () => set({ lang: b.dataset.lang });
+  for (const b of document.querySelectorAll("[data-theme]")) b.onclick = () => set({ theme: b.dataset.theme });
+  for (const b of document.querySelectorAll("[data-fps]")) b.onclick = () => set({ fps60: b.dataset.fps === "60" });
+  for (const b of document.querySelectorAll("[data-ua]")) b.onclick = () => set({ siteChrome: b.dataset.ua === "chrome" });
+  for (const b of document.querySelectorAll("[data-startup]")) {
+    b.onclick = () => {
+      set({ startup: b.dataset.startup });
+      if (b.dataset.startup === "page") setTimeout(() => $("startPage").focus(), 0);
+    };
+  }
+  $("startPage").addEventListener("change", () => set({ startPage: $("startPage").value }));
+  $("customSearch").addEventListener("change", () => {
+    const v = $("customSearch").value.trim();
+    const ok = /^https?:\/\//i.test(v) && v.includes("%s");
+    $("customNote").textContent = ok || !v ? "" : t("customBad");
+    if (ok) set({ customSearch: v, search: "custom" });
+  });
+  $("customSearch").addEventListener("keydown", (e) => { if (e.key === "Enter") $("customSearch").blur(); });
+  $("startPage").addEventListener("keydown", (e) => { if (e.key === "Enter") $("startPage").blur(); });
+  for (const z of [50, 67, 75, 80, 90, 100, 110, 125, 150, 175, 200]) {
+    $("zoom").append(Object.assign(document.createElement("option"), { value: z, textContent: z + " %" }));
+  }
+  $("dlPick").onclick = () => send({ cmd: "pickDownloadDir" });
+  $("dlReset").onclick = () => set({ downloadDir: "" });
+  $("zoom").addEventListener("change", () => set({ zoom: Number($("zoom").value) }));
+
+  // ---------- меню разделов ----------
+  const GROUPS = [
+    ["main", "gMain", "gMainHint"],
+    ["tabs", "gTabs", "gTabsHint"],
+    ["dl", "gDl", "gDlHint"],
+    ["privacy", "gPrivacy", "gPrivacyHint"],
+    ["ext", "gExt", "gExtHint"],
+    ["move", "gMove", "gMoveHint"],
+    ["about", "gAbout", "gAboutHint"],
+  ];
+  const ARROW = '<svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>';
+  let group = GROUPS.some((g) => g[0] === location.hash.slice(1)) ? location.hash.slice(1) : "main";
+  let picked = "";
+  const sectionsOf = (g) => [...document.querySelectorAll("main section")].filter((x) => x.dataset.g === g);
+
+  function renderNav() {
+    const q = $("find").value.trim().toLowerCase();
+    const match = (sec) => !q || sec.textContent.toLowerCase().includes(q) || t(sec.dataset.sub).toLowerCase().includes(q);
+    const out = [];
+    for (const [g, name] of GROUPS) {
+      const secs = sectionsOf(g).filter(match);
+      if (q && !secs.length) continue;
+      const box = document.createElement("div");
+      box.className = "group" + (q || g === group ? " open" : "");
+      const head = document.createElement("button");
+      head.className = "gbtn";
+      head.innerHTML = ARROW;
+      head.append(t(name));
+      head.onclick = () => { $("find").value = ""; showGroup(g); };
+      const subs = document.createElement("div");
+      subs.className = "subs";
+      for (const sec of secs) {
+        const b = document.createElement("button");
+        b.className = "sub" + (sec.id === picked ? " on" : "");
+        const title = document.createElement("b");
+        title.textContent = sec.querySelector("h2").textContent;
+        const small = document.createElement("small");
+        small.textContent = t(sec.dataset.sub);
+        b.append(title, small);
+        b.onclick = () => goTo(g, sec);
+        subs.append(b);
+      }
+      box.append(head, subs);
+      out.push(box);
+    }
+    if (!out.length) out.push(Object.assign(document.createElement("div"), { className: "nothing", textContent: t("findNone") }));
+    $("groups").replaceChildren(...out);
+    // справа: найденное по всем разделам или раздел целиком
+    for (const sec of document.querySelectorAll("main section")) sec.hidden = q ? !match(sec) : sec.dataset.g !== group;
+    const info = GROUPS.find((x) => x[0] === group);
+    $("groupTitle").textContent = q ? t("findPh") : t(info[1]);
+    $("groupHint").textContent = q ? "" : t(info[2]);
+  }
+
+  function showGroup(g) {
+    group = g;
+    picked = "";
+    history.replaceState(null, "", "#" + g);
+    renderNav();
+    $("content").scrollTop = 0;
+  }
+
+  function goTo(g, sec) {
+    if (!$("find").value.trim() && g !== group) showGroup(g);
+    picked = sec.id;
+    renderNav();
+    sec.scrollIntoView({ block: "start" });
+    sec.classList.add("flash");
+    setTimeout(() => sec.classList.remove("flash"), 900);
+  }
+
+  $("find").addEventListener("input", () => { picked = ""; renderNav(); });
+  $("find").addEventListener("keydown", (e) => { if (e.key === "Escape") { $("find").value = ""; renderNav(); } });
+
+  // ---------- часовой пояс ----------
+  const sysTz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  function offsetOf(zone) {
+    try {
+      const part = new Intl.DateTimeFormat("en-US", { timeZone: zone, timeZoneName: "longOffset" })
+        .formatToParts(new Date()).find((x) => x.type === "timeZoneName").value;
+      return part === "GMT" ? "+00:00" : part.slice(3);
+    } catch { return "+00:00"; }
+  }
+  const ZONES = (Intl.supportedValuesOf ? Intl.supportedValuesOf("timeZone") : [sysTz])
+    .map((z) => [offsetOf(z), z])
+    .sort((a, b) => (parseFloat(a[0].replace(":", ".")) - parseFloat(b[0].replace(":", "."))) || a[1].localeCompare(b[1]));
+  function fillZones() {
+    const keep = settings ? settings.timezone : "";
+    $("tz").replaceChildren(
+      new Option(t("tzAuto") + " · " + sysTz + " (UTC" + offsetOf(sysTz) + ")", ""),
+      ...ZONES.map(([o, z]) => new Option("UTC" + o + " · " + z.replace(/_/g, " "), z)));
+    $("tz").value = keep;
+    showTzNow();
+  }
+  function showTzNow() {
+    const zone = $("tz").value || undefined;
+    $("tzNow").textContent = t("tzNow").replace("{t}", new Date().toLocaleTimeString(lang, { hour: "2-digit", minute: "2-digit", timeZone: zone }));
+  }
+  $("tz").addEventListener("change", () => { set({ timezone: $("tz").value }); showTzNow(); });
+
+  // сон и выгрузка у каждого пространства свои
+  function renderSpaces(list) {
+    if ($("spaceList").contains(document.activeElement)) return;
+    $("spaceList").replaceChildren(...list.map((sp) => {
+      const row = document.createElement("div");
+      row.className = "line";
+      const dot = document.createElement("span");
+      dot.style.cssText = "width:10px;height:10px;border-radius:50%;flex:none;background:" + sp.color;
+      const name = document.createElement("label");
+      name.textContent = sp.name || t("spaceMain");
+      const field = (label, key, min) => {
+        const box = Object.assign(document.createElement("input"), { type: "number", min, max: 10080, value: sp[key], title: t(label) });
+        box.addEventListener("change", () => {
+          const v = Math.max(min, Math.round(Number(box.value) || 0));
+          box.value = v;
+          send({ cmd: "spaceEdit", id: sp.id, [key]: v });
+        });
+        const wrap = document.createElement("span");
+        wrap.style.cssText = "display:flex;align-items:center;gap:6px;color:var(--dim);font-size:12px";
+        wrap.append(t(label), box);
+        return wrap;
+      };
+      row.append(dot, name, field("spaceSleep", "sleep", 1), field("spaceDiscard", "discard", 0));
+      return row;
+    }));
+  }
+
+  // ---------- превью тем ----------
+  let themes = [];
+  // рисунок темы: левая панель, вкладка, строка адреса, плитки
+  function miniOf(v) {
+    const mini = document.createElement("div");
+    mini.className = "mini";
+    mini.style.cssText = `background:${v.sky};color:${v.text};font-family:"${(v.font || "Segoe UI").split(",")[0]}"`;
+    const r = (n) => (v.radius !== undefined ? Math.min(v.radius, 10) * n : 3) + "px";
+    mini.innerHTML =
+      `<div class="r" style="background:${v.rail || v.sky}"><i style="background:${v.accent}"></i><i style="background:${v.dim};opacity:.5"></i></div>` +
+      `<div class="s" style="background:${v.sky}"><i style="background:${v.sky2};border-radius:${r(.5)} ${r(.5)} 0 0;box-shadow:inset 0 -2px ${v.accent}"></i><i style="opacity:.4"></i></div>` +
+      `<div class="b" style="background:${v.sky2}"><i style="background:${v.field || v.sky};border:1px solid ${v.line}"></i></div>` +
+      `<div class="p"><div class="c">21:40</div><div class="t">` +
+      [v.accent, v.sky2, v.sky2].map((c) => `<i style="background:${c};border-radius:${r(.4)};box-shadow:0 0 0 1px ${v.line}"></i>`).join("") +
+      `</div></div>`;
+    return mini;
+  }
+
+  // редактор темы: встроенная сохраняется своей копией, своя — в свой файл
+  const COLOR_KEYS = [["sky", "cSky"], ["sky2", "cSky2"], ["sky3", "cSky3"], ["line", "cLine"], ["text", "cText"],
+    ["dim", "cDim"], ["accent", "cAccent"], ["rail", "cRail"], ["field", "cField"]];
+  const TAB_KEYS = [["lift", "tabLift"], ["pill", "tabPill"], ["line", "tabLine"], ["notch", "tabNotch"], ["block", "tabBlock"], ["mark", "tabMark"]];
+  let editing = null;
+  const hex6 = (c) => {
+    const h = String(c || "").replace("#", "");
+    if (h.length === 3) return "#" + [...h].map((x) => x + x).join("");
+    return "#" + (h + "000000").slice(0, 6);
+  };
+  function editorVars() {
+    const vars = { ...editing.vars };
+    for (const [key] of COLOR_KEYS) vars[key] = $("te-" + key).value;
+    const font = $("teFont").value.trim();
+    if (font) vars.font = font;
+    vars.radius = Number($("teRadius").value);
+    vars.tab = $("teTab").value;
+    return vars;
+  }
+  function paintPreview() {
+    if (!editing) return;
+    const vars = editorVars();
+    $("teRadiusValue").textContent = vars.radius;
+    $("tePreview").replaceChildren(miniOf(vars));
+  }
+  function openEditor(x) {
+    editing = { ...x, vars: { ...x.vars } };
+    $("teTitle").textContent = t(x.custom ? "teEditOwn" : "teEditBuiltin").replace("{name}", x.name);
+    $("teName").value = x.custom ? x.name : t("teCopy").replace("{name}", x.name);
+    $("teColors").replaceChildren(...COLOR_KEYS.map(([key, label]) => {
+      const row = document.createElement("label");
+      const name = document.createElement("span");
+      name.textContent = t(label);
+      const input = document.createElement("input");
+      input.type = "color";
+      input.id = "te-" + key;
+      input.value = hex6(x.vars[key] || x.vars.sky);
+      input.oninput = paintPreview;
+      row.append(name, input);
+      return row;
+    }));
+    $("teFont").value = x.vars.font || "Segoe UI";
+    $("teRadius").value = x.vars.radius ?? 8;
+    $("teTab").replaceChildren(...TAB_KEYS.map(([value, label]) => Object.assign(document.createElement("option"), { value, textContent: t(label) })));
+    $("teTab").value = x.vars.tab || "line";
+    $("teRemove").hidden = !x.custom;
+    $("teRemove").dataset.sure = "";
+    $("teRemove").textContent = t("teRemove");
+    $("themeEditor").hidden = false;
+    paintPreview();
+    $("themeEditor").scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }
+  function closeEditor() { editing = null; $("themeEditor").hidden = true; }
+  for (const id of ["teFont", "teRadius", "teTab"]) $(id).addEventListener("input", paintPreview);
+  $("teCancel").onclick = closeEditor;
+  $("teSave").onclick = () => {
+    if (!editing) return;
+    const name = $("teName").value.trim() || editing.name;
+    send({ cmd: "themeSave", base: editing.id, name, dark: editing.dark, vars: editorVars() });
+    closeEditor();
+  };
+  $("teRemove").onclick = () => {
+    const b = $("teRemove");
+    if (!b.dataset.sure) { b.dataset.sure = "1"; b.textContent = t("teRemoveSure"); return; }
+    send({ cmd: "themeRemove", id: editing.id });
+    closeEditor();
+  };
+  function renderThemes() {
+    if (!settings) return;
+    for (const [dark, box, key] of [[false, "themesLight", "themeLight"], [true, "themesDark", "themeDark"]]) {
+      $(box).replaceChildren(...themes.filter((x) => x.dark === dark).map((x) => {
+        const card = document.createElement("button");
+        card.className = "tcard" + (settings[key] === x.id ? " on" : "");
+        const mini = miniOf(x.vars);
+        const pen = document.createElement("span");
+        pen.className = "pen";
+        pen.setAttribute("role", "button");
+        pen.tabIndex = 0;
+        pen.title = t("teEdit");
+        pen.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 20h4L19 9l-4-4L4 16v4z"/></svg>';
+        pen.onclick = (e) => { e.stopPropagation(); openEditor(x); };
+        mini.append(pen);
+        const name = document.createElement("span");
+        name.textContent = x.name;
+        card.append(mini, name);
+        // выбрали тему — сразу видно: режим переключается на её яркость (кроме «Как в Windows»)
+        card.onclick = () => {
+          const values = { [key]: x.id };
+          if (settings.theme !== "auto") values.theme = dark ? "dark" : "light";
+          set(values);
+        };
+        return card;
+      }));
+    }
+  }
+  $("themeFolder").onclick = () => send({ cmd: "openThemesFolder" });
+  $("themeReload").onclick = () => send({ cmd: "themesReload" });
+  $("themeExample").textContent = JSON.stringify({
+    name: "Моя тема", dark: true,
+    sky: "#101820", sky2: "#18232e", sky3: "#22303d", line: "#2a3a48",
+    text: "#e8eef4", dim: "#8a9aa8", accent: "#ffb347",
+    rail: "#0c1218", field: "#0c1218", font: "Segoe UI", radius: 8, tab: "lift",
+  }, null, 2);
+
+  // ---------- обновление ----------
+  let lastUpdate = null;
+  function renderUpdate(m) {
+    if (m) lastUpdate = m;
+    if (!lastUpdate) return;
+    const u = lastUpdate.update;
+    $("aboutVersion").textContent = t("aboutVersion").replace("{v}", lastUpdate.version);
+    const key = { idle: "upIdle", checking: "upChecking", latest: "upLatest", ready: "upReady", error: "upError", dev: "upDev" }[u.state] || "upIdle";
+    $("updateState").textContent = t(key).replace("{v}", u.version || "").replace("{e}", u.error || "");
+    $("updateApply").hidden = u.state !== "ready";
+    $("updateCheck").disabled = u.state === "checking";
+    $("updateNotes").hidden = !(u.state === "ready" && u.notes);
+    $("updateNotes").textContent = u.notes || "";
+  }
+  $("updateCheck").onclick = () => send({ cmd: "updateCheck" });
+  $("updateApply").onclick = () => send({ cmd: "updateApply" });
+
+  let onYes = null;
+  function ask(textKey, yesKey, action, vars) {
+    let text = t(textKey);
+    for (const [k, v] of Object.entries(vars || {})) text = text.replace("{" + k + "}", v);
+    $("askText").textContent = text;
+    $("yes").textContent = t(yesKey);
+    onYes = action;
+    $("ask").showModal();
+  }
+  $("clear").onclick = () => ask("clearAsk", "clearHistory", () => send({ cmd: "clearHistory" }));
+  $("clearSite").onclick = () => ask("clearSiteAsk", "clearSite", () => send({ cmd: "clearData", kind: "site" }));
+  $("clearCache").onclick = () => send({ cmd: "clearData", kind: "cache" });
+  $("makeDefault").onclick = () => send({ cmd: "makeDefault" });
+  $("extFolder").onclick = () => send({ cmd: "openExtensionsFolder" });
+  $("no").onclick = () => $("ask").close();
+  $("yes").onclick = () => { $("ask").close(); if (onYes) onYes(); };
+
+  translate();
+  send({ cmd: "hello" });
+  send({ cmd: "settings" });
+  send({ cmd: "sources" });
+  send({ cmd: "extensions" });
+  send({ cmd: "permissions" });
+  send({ cmd: "themes" });
+  send({ cmd: "update" });
+</script>
+</body>
+</html>

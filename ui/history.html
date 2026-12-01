@@ -1,0 +1,239 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title data-t="title"></title>
+<style>
+  :root {
+    --sky: #0e1322; --sky-2: #182038; --sky-3: #222b47; --line: #26304d;
+    --text: #e6e9f2; --dim: #8a93ad; --dawn: #f2a65a; --red: #e5484d;
+    color-scheme: dark;
+    --rail: #0a0e1a; --field: var(--sky); --font: "Segoe UI", sans-serif; --radius: 8px;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--sky); color: var(--text); font: 14px "Segoe UI", sans-serif; }
+  main { max-width: 860px; margin: 0 auto; padding: 32px 24px 64px; }
+  header { display: flex; align-items: center; gap: 12px; margin-bottom: 20px; }
+  h1 { font: 600 24px Bahnschrift, "Segoe UI", sans-serif; margin: 0; flex: 1; }
+  input {
+    width: 320px; height: 34px; padding: 0 14px; border-radius: 17px;
+    border: 1px solid var(--line); background: var(--sky-2); color: var(--text); font: inherit; outline: none;
+  }
+  input:focus { border-color: var(--dawn); }
+  button {
+    height: 34px; padding: 0 14px; border-radius: 8px; border: 1px solid var(--line);
+    background: var(--sky-2); color: var(--text); font: inherit; cursor: pointer;
+  }
+  button:hover { background: var(--sky-3); }
+  button.danger { color: var(--red); }
+  h2 { font: 600 13px Bahnschrift, "Segoe UI", sans-serif; color: var(--dim); text-transform: uppercase; letter-spacing: .04em; margin: 24px 0 6px; }
+  .row { display: flex; align-items: center; gap: 12px; height: 38px; padding: 0 10px; border-radius: 8px; }
+  .row:hover { background: var(--sky-2); }
+  .time { color: var(--dim); width: 44px; flex: none; font: 13px Bahnschrift, "Segoe UI", sans-serif; }
+  .row a { color: var(--text); text-decoration: none; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; flex: 0 1 auto; }
+  .row a:hover { text-decoration: underline; }
+  .host { color: var(--dim); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; flex: 1 1 0; min-width: 0; }
+  .remove { width: 28px; height: 28px; padding: 0; border: 0; background: none; color: var(--dim); visibility: hidden; flex: none; }
+  .row:hover .remove { visibility: visible; }
+  .remove:hover { color: var(--text); background: var(--sky-3); }
+  .empty { color: var(--dim); margin-top: 48px; text-align: center; }
+  dialog {
+    background: var(--sky-2); color: var(--text); border: 1px solid var(--line); border-radius: 12px;
+    padding: 20px 22px; max-width: 380px;
+  }
+  dialog::backdrop { background: rgba(5, 8, 16, .6); }
+  dialog p { margin: 0 0 18px; line-height: 1.45; }
+  dialog .buttons { display: flex; justify-content: flex-end; gap: 8px; }
+  dialog .confirm { background: var(--red); border-color: var(--red); color: #fff; }
+  /* светлая тема — последней: перебивает и цвета, заданные выше напрямую */
+  @media (prefers-color-scheme: light) {
+    :root {
+      --sky: #f3f5fa; --sky-2: #ffffff; --sky-3: #e7ebf3; --line: #d5dbe7;
+      --text: #1b2233; --dim: #5d6882; --dawn: #d9822b; color-scheme: light;
+    }
+  }
+  /* тема: шрифт и скругление */
+  body, button, input, select, textarea, h1, h2 { font-family: var(--font); }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1 data-t="title"></h1>
+    <input id="q" type="search" data-ph="search" spellcheck="false" autofocus>
+    <button id="clear" class="danger" data-t="clear"></button>
+  </header>
+  <div id="list"></div>
+  <div id="empty" class="empty" hidden data-t="empty"></div>
+</main>
+<dialog id="ask">
+  <p data-t="clearAsk"></p>
+  <div class="buttons">
+    <button id="no" data-t="cancel"></button>
+    <button id="yes" class="confirm" data-t="clear"></button>
+  </div>
+</dialog>
+<script>
+  // тема: цвета, шрифт и скругление приходят от браузера (тёмная и светлая — по prefers-color-scheme)
+  let themeVars = null;
+  const THEME_KEYS = { sky: "--sky", sky2: "--sky-2", sky3: "--sky-3", line: "--line", text: "--text", dim: "--dim",
+    accent: "--dawn", rail: "--rail", field: "--field", font: "--font", radius: "--radius" };
+  function applyTheme(next) {
+    if (next) themeVars = next;
+    if (!themeVars) return;
+    const light = matchMedia("(prefers-color-scheme: light)").matches;
+    const v = themeVars[light ? "light" : "dark"] || {};
+    const st = document.documentElement.style;
+    for (const [k, css] of Object.entries(THEME_KEYS)) {
+      if (v[k] === undefined) { st.removeProperty(css); continue; }
+      const value = k === "radius" ? v[k] + "px"
+        : k === "font" ? v[k].split(",").map((f) => '"' + f.trim() + '"').join(", ") + ', "Segoe UI", sans-serif'
+        : v[k];
+      st.setProperty(css, value);
+    }
+    document.documentElement.dataset.tab = v.tab || "";
+  }
+  matchMedia("(prefers-color-scheme: light)").addEventListener("change", () => applyTheme());
+
+  const WORDS = {
+    ru: {
+      title: "История",
+      search: "Искать в истории",
+      clear: "Очистить историю",
+      clearAsk: "Удалить всю историю посещений? Вернуть её будет нельзя.",
+      cancel: "Отмена",
+      empty: "Здесь пока пусто",
+      today: "Сегодня",
+      yesterday: "Вчера",
+      remove: "Убрать из истории",
+    },
+    en: {
+      title: "History",
+      search: "Search history",
+      clear: "Clear history",
+      clearAsk: "Delete all browsing history? This cannot be undone.",
+      cancel: "Cancel",
+      empty: "Nothing here yet",
+      today: "Today",
+      yesterday: "Yesterday",
+      remove: "Remove from history",
+    },
+  };
+  const sys = navigator.language.toLowerCase().startsWith("ru") ? "ru" : "en";
+  let lang = sys;
+  const t = (k) => WORDS[lang][k] ?? WORDS.en[k] ?? k;
+  const $ = (id) => document.getElementById(id);
+  const send = (msg) => window.chrome.webview.postMessage(msg);
+  const PAGE = 100;
+  let items = [];
+  let done = false;
+  let loading = false;
+  let timer = 0;
+
+  function translate() {
+    for (const el of document.querySelectorAll("[data-t]")) el.textContent = t(el.dataset.t);
+    for (const el of document.querySelectorAll("[data-ph]")) el.placeholder = t(el.dataset.ph);
+    document.title = t("title");
+    render();
+  }
+
+  // часовой пояс из настроек; пусто — как в Windows
+  let tz;
+  const ymd = (d) => d.toLocaleDateString("en-CA", { timeZone: tz });
+  function day(ts) {
+    const d = new Date(ts * 1000);
+    const that = Date.parse(ymd(d));
+    const diff = Math.round((Date.parse(ymd(new Date())) - that) / 86400000);
+    if (diff === 0) return t("today");
+    if (diff === 1) return t("yesterday");
+    return d.toLocaleDateString(lang, { weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone: tz });
+  }
+
+  function host(url) {
+    try { return new URL(url).host.replace(/^www\./, ""); } catch { return url; }
+  }
+
+  function render() {
+    const list = $("list");
+    const out = [];
+    let last = "";
+    for (const it of items) {
+      const d = day(it.last);
+      if (d !== last) {
+        const h = document.createElement("h2");
+        h.textContent = d;
+        out.push(h);
+        last = d;
+      }
+      const row = document.createElement("div");
+      row.className = "row";
+      const time = document.createElement("span");
+      time.className = "time";
+      time.textContent = new Date(it.last * 1000).toLocaleTimeString(lang, { hour: "2-digit", minute: "2-digit", timeZone: tz });
+      const a = document.createElement("a");
+      a.href = it.url;
+      a.textContent = it.title || it.url;
+      a.title = it.url;
+      const h = document.createElement("span");
+      h.className = "host";
+      h.textContent = host(it.url);
+      const rm = document.createElement("button");
+      rm.className = "remove";
+      rm.title = t("remove");
+      rm.textContent = "✕";
+      rm.onclick = () => {
+        send({ cmd: "historyRemove", url: it.url });
+        items = items.filter((x) => x !== it);
+        render();
+      };
+      row.append(time, a, h, rm);
+      out.push(row);
+    }
+    list.replaceChildren(...out);
+    $("empty").hidden = items.length > 0 || loading;
+  }
+
+  function load(reset) {
+    if (reset) { items = []; done = false; }
+    if (done || loading) return;
+    loading = true;
+    send({ cmd: "history", q: $("q").value, offset: items.length, limit: PAGE });
+  }
+
+  window.chrome.webview.addEventListener("message", (e) => {
+    const msg = e.data;
+    if (msg.themeVars) applyTheme(msg.themeVars);
+    if ("timezone" in msg) tz = msg.timezone || undefined;
+    if (msg.lang) { lang = msg.lang === "auto" ? sys : (WORDS[msg.lang] ? msg.lang : lang); translate(); }
+    if (msg.history) {
+      if (msg.history.q !== $("q").value) return;
+      loading = false;
+      items = items.concat(msg.history.items);
+      done = msg.history.items.length < PAGE;
+      render();
+    }
+  });
+
+  $("q").addEventListener("input", () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => { loading = false; load(true); }, 120);
+  });
+  window.addEventListener("scroll", () => {
+    if (innerHeight + scrollY > document.body.scrollHeight - 600) load(false);
+  });
+  $("clear").onclick = () => $("ask").showModal();
+  $("no").onclick = () => $("ask").close();
+  $("yes").onclick = () => {
+    $("ask").close();
+    send({ cmd: "historyClear" });
+    items = [];
+    done = true;
+    render();
+  };
+
+  translate();
+  send({ cmd: "hello" });
+  load(true);
+</script>
+</body>
+</html>

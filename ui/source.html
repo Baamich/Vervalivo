@@ -1,0 +1,121 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title data-t="title"></title>
+<style>
+  :root {
+    --sky: #0e1322; --sky-2: #182038; --sky-3: #222b47; --line: #26304d;
+    --text: #e6e9f2; --dim: #8a93ad; --dawn: #f2a65a;
+    color-scheme: dark;
+    --rail: #0a0e1a; --field: var(--sky); --font: "Segoe UI", sans-serif; --radius: 8px;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--sky); color: var(--text); font: 14px "Segoe UI", sans-serif; }
+  header { position: sticky; top: 0; display: flex; align-items: center; gap: 12px; padding: 10px 16px; background: var(--sky-2); border-bottom: 1px solid var(--line); }
+  h1 { font: 600 15px Bahnschrift, "Segoe UI", sans-serif; margin: 0; flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  label { color: var(--dim); display: flex; align-items: center; gap: 6px; cursor: pointer; }
+  table { border-collapse: collapse; font: 13px/1.5 Consolas, "Cascadia Mono", monospace; width: 100%; }
+  td { padding: 0 12px; vertical-align: top; }
+  td.n { color: var(--dim); text-align: right; user-select: none; width: 1%; white-space: nowrap; border-right: 1px solid var(--line); }
+  td.c { white-space: pre; }
+  body.wrap td.c { white-space: pre-wrap; word-break: break-all; }
+  .empty { color: var(--dim); padding: 48px; text-align: center; }
+  /* светлая тема — последней: перебивает и цвета, заданные выше напрямую */
+  @media (prefers-color-scheme: light) {
+    :root {
+      --sky: #f3f5fa; --sky-2: #ffffff; --sky-3: #e7ebf3; --line: #d5dbe7;
+      --text: #1b2233; --dim: #5d6882; --dawn: #d9822b; color-scheme: light;
+    }
+  }
+  /* тема: шрифт и скругление */
+  body, button, input, select, textarea, h1, h2 { font-family: var(--font); }
+</style>
+</head>
+<body>
+<header>
+  <h1 id="url"></h1>
+  <label><input type="checkbox" id="wrap"> <span data-t="wrap"></span></label>
+</header>
+<div id="out"><div class="empty" data-t="loading"></div></div>
+<script>
+  // тема: цвета, шрифт и скругление приходят от браузера (тёмная и светлая — по prefers-color-scheme)
+  let themeVars = null;
+  const THEME_KEYS = { sky: "--sky", sky2: "--sky-2", sky3: "--sky-3", line: "--line", text: "--text", dim: "--dim",
+    accent: "--dawn", rail: "--rail", field: "--field", font: "--font", radius: "--radius" };
+  function applyTheme(next) {
+    if (next) themeVars = next;
+    if (!themeVars) return;
+    const light = matchMedia("(prefers-color-scheme: light)").matches;
+    const v = themeVars[light ? "light" : "dark"] || {};
+    const st = document.documentElement.style;
+    for (const [k, css] of Object.entries(THEME_KEYS)) {
+      if (v[k] === undefined) { st.removeProperty(css); continue; }
+      const value = k === "radius" ? v[k] + "px"
+        : k === "font" ? v[k].split(",").map((f) => '"' + f.trim() + '"').join(", ") + ', "Segoe UI", sans-serif'
+        : v[k];
+      st.setProperty(css, value);
+    }
+    document.documentElement.dataset.tab = v.tab || "";
+  }
+  matchMedia("(prefers-color-scheme: light)").addEventListener("change", () => applyTheme());
+
+  const WORDS = {
+    ru: { title: "Исходный код", wrap: "Переносить строки", loading: "Загружается…", failed: "Исходный код получить не удалось" },
+    en: { title: "Page source", wrap: "Wrap lines", loading: "Loading…", failed: "Could not get the page source" },
+  };
+  const sys = navigator.language.toLowerCase().startsWith("ru") ? "ru" : "en";
+  let lang = sys;
+  const t = (k) => WORDS[lang][k] ?? WORDS.en[k] ?? k;
+  const $ = (id) => document.getElementById(id);
+  const send = (msg) => window.chrome.webview.postMessage(msg);
+  let url = "";
+
+  function translate() {
+    for (const el of document.querySelectorAll("[data-t]")) el.textContent = t(el.dataset.t);
+    document.title = t("title") + (url ? ": " + url : "");
+  }
+
+  function show(src) {
+    url = src.url;
+    $("url").textContent = src.url;
+    translate();
+    if (src.text === null) { $("out").replaceChildren(Object.assign(document.createElement("div"), { className: "empty", textContent: t("failed") })); return; }
+    const table = document.createElement("table");
+    const lines = src.text.split("\n");
+    // большие страницы — кусками, чтобы вкладка не замирала
+    let i = 0;
+    const step = () => {
+      const part = document.createDocumentFragment();
+      for (const end = Math.min(lines.length, i + 2000); i < end; i++) {
+        const tr = document.createElement("tr");
+        const n = document.createElement("td");
+        n.className = "n";
+        n.textContent = i + 1;
+        const c = document.createElement("td");
+        c.className = "c";
+        c.textContent = lines[i];
+        tr.append(n, c);
+        part.append(tr);
+      }
+      table.append(part);
+      if (i < lines.length) setTimeout(step, 0);
+    };
+    $("out").replaceChildren(table);
+    step();
+  }
+
+  window.chrome.webview.addEventListener("message", (e) => {
+    const msg = e.data;
+    if (msg.themeVars) applyTheme(msg.themeVars);
+    if (msg.lang) { lang = msg.lang === "auto" ? sys : (WORDS[msg.lang] ? msg.lang : lang); translate(); }
+    if (msg.source) show(msg.source);
+  });
+  $("wrap").onchange = () => document.body.classList.toggle("wrap", $("wrap").checked);
+
+  translate();
+  send({ cmd: "hello" });
+  send({ cmd: "source" });
+</script>
+</body>
+</html>

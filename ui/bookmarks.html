@@ -1,0 +1,229 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title data-t="title"></title>
+<style>
+  :root {
+    --sky: #0e1322; --sky-2: #182038; --sky-3: #222b47; --line: #26304d;
+    --text: #e6e9f2; --dim: #8a93ad; --dawn: #f2a65a; --red: #e5484d;
+    color-scheme: dark;
+    --rail: #0a0e1a; --field: var(--sky); --font: "Segoe UI", sans-serif; --radius: 8px;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--sky); color: var(--text); font: 14px "Segoe UI", sans-serif; }
+  main { max-width: 860px; margin: 0 auto; padding: 32px 24px 64px; }
+  header { display: flex; align-items: center; gap: 12px; margin-bottom: 20px; }
+  h1 { font: 600 24px Bahnschrift, "Segoe UI", sans-serif; margin: 0; flex: 1; }
+  input {
+    height: 34px; padding: 0 14px; border-radius: 17px;
+    border: 1px solid var(--line); background: var(--sky-2); color: var(--text); font: inherit; outline: none;
+  }
+  #q { width: 320px; }
+  input:focus { border-color: var(--dawn); }
+  .row { display: flex; align-items: center; gap: 12px; min-height: 40px; padding: 0 10px; border-radius: 8px; }
+  .row:hover { background: var(--sky-2); }
+  .row a { color: var(--text); text-decoration: none; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; flex: 0 1 auto; }
+  .row a:hover { text-decoration: underline; }
+  .host { color: var(--dim); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; flex: 1 1 0; min-width: 0; }
+  .row input { flex: 1; height: 30px; border-radius: 8px; }
+  .act { width: 30px; height: 30px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--dim); visibility: hidden; flex: none; cursor: pointer; font: inherit; }
+  .row:hover .act { visibility: visible; }
+  .act:hover { color: var(--text); background: var(--sky-3); }
+  .empty { color: var(--dim); margin-top: 48px; text-align: center; }
+  #folders { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; }
+  #folders button {
+    height: 30px; padding: 0 12px; border-radius: 15px; border: 1px solid var(--line);
+    background: var(--sky); color: var(--text); font: inherit; cursor: pointer;
+  }
+  #folders button:hover { background: var(--sky-2); }
+  #folders button.on { border-color: var(--dawn); color: var(--dawn); }
+  .tag { color: var(--dim); font-size: 12px; padding: 2px 8px; border-radius: 10px; background: var(--sky-2); white-space: nowrap; flex: none; }
+  .row input.folder { flex: 0 0 180px; }
+  /* светлая тема — последней: перебивает и цвета, заданные выше напрямую */
+  @media (prefers-color-scheme: light) {
+    :root {
+      --sky: #f3f5fa; --sky-2: #ffffff; --sky-3: #e7ebf3; --line: #d5dbe7;
+      --text: #1b2233; --dim: #5d6882; --dawn: #d9822b; color-scheme: light;
+    }
+  }
+  /* тема: шрифт и скругление */
+  body, button, input, select, textarea, h1, h2 { font-family: var(--font); }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1 data-t="title"></h1>
+    <input id="q" type="search" data-ph="search" spellcheck="false" autofocus>
+  </header>
+  <div id="folders"></div>
+  <datalist id="folderNames"></datalist>
+  <div id="list"></div>
+  <div id="empty" class="empty" hidden data-t="empty"></div>
+</main>
+<script>
+  // тема: цвета, шрифт и скругление приходят от браузера (тёмная и светлая — по prefers-color-scheme)
+  let themeVars = null;
+  const THEME_KEYS = { sky: "--sky", sky2: "--sky-2", sky3: "--sky-3", line: "--line", text: "--text", dim: "--dim",
+    accent: "--dawn", rail: "--rail", field: "--field", font: "--font", radius: "--radius" };
+  function applyTheme(next) {
+    if (next) themeVars = next;
+    if (!themeVars) return;
+    const light = matchMedia("(prefers-color-scheme: light)").matches;
+    const v = themeVars[light ? "light" : "dark"] || {};
+    const st = document.documentElement.style;
+    for (const [k, css] of Object.entries(THEME_KEYS)) {
+      if (v[k] === undefined) { st.removeProperty(css); continue; }
+      const value = k === "radius" ? v[k] + "px"
+        : k === "font" ? v[k].split(",").map((f) => '"' + f.trim() + '"').join(", ") + ', "Segoe UI", sans-serif'
+        : v[k];
+      st.setProperty(css, value);
+    }
+    document.documentElement.dataset.tab = v.tab || "";
+  }
+  matchMedia("(prefers-color-scheme: light)").addEventListener("change", () => applyTheme());
+
+  const WORDS = {
+    ru: {
+      title: "Закладки",
+      search: "Искать в закладках",
+      empty: "Закладок пока нет. Звезда в адресной строке или Ctrl+D добавят страницу.",
+      rename: "Переименовать и выбрать папку",
+      remove: "Удалить закладку",
+      all: "Все",
+      noFolder: "Без папки",
+      folderPh: "Папка",
+    },
+    en: {
+      title: "Bookmarks",
+      search: "Search bookmarks",
+      empty: "No bookmarks yet. The star in the address bar or Ctrl+D adds a page.",
+      rename: "Rename and choose folder",
+      remove: "Delete bookmark",
+      all: "All",
+      noFolder: "No folder",
+      folderPh: "Folder",
+    },
+  };
+  const sys = navigator.language.toLowerCase().startsWith("ru") ? "ru" : "en";
+  let lang = sys;
+  const t = (k) => WORDS[lang][k] ?? WORDS.en[k] ?? k;
+  const $ = (id) => document.getElementById(id);
+  const send = (msg) => window.chrome.webview.postMessage(msg);
+  let all = [];
+  // null — все, "" — без папки, иначе имя папки
+  let folder = null;
+
+  function renderFolders() {
+    const names = [...new Set(all.map((b) => b.folder).filter(Boolean))];
+    $("folderNames").replaceChildren(...names.map((n) => Object.assign(document.createElement("option"), { value: n })));
+    if (folder && !names.includes(folder)) folder = null;
+    const chips = [[null, t("all")], ...names.map((n) => [n, n])];
+    if (names.length && all.some((b) => !b.folder)) chips.push(["", t("noFolder")]);
+    $("folders").hidden = names.length === 0;
+    $("folders").replaceChildren(...chips.map(([key, label]) => {
+      const b = document.createElement("button");
+      b.textContent = label;
+      b.className = key === folder ? "on" : "";
+      b.onclick = () => { folder = key; render(); };
+      return b;
+    }));
+  }
+
+  function host(url) {
+    try { return new URL(url).host.replace(/^www\./, ""); } catch { return url; }
+  }
+
+  function translate() {
+    for (const el of document.querySelectorAll("[data-t]")) el.textContent = t(el.dataset.t);
+    for (const el of document.querySelectorAll("[data-ph]")) el.placeholder = t(el.dataset.ph);
+    document.title = t("title");
+    render();
+  }
+
+  function render() {
+    const q = $("q").value.trim().toLowerCase();
+    renderFolders();
+    const list = all.filter((b) => (!q || (b.title + " " + b.url + " " + b.folder).toLowerCase().includes(q))
+      && (folder === null || b.folder === folder));
+    $("list").replaceChildren(...list.map((b) => {
+      const row = document.createElement("div");
+      row.className = "row";
+      const a = document.createElement("a");
+      a.href = b.url;
+      a.textContent = b.title || b.url;
+      a.title = b.url;
+      const h = document.createElement("span");
+      h.className = "host";
+      h.textContent = host(b.url);
+      const tag = document.createElement("span");
+      tag.className = "tag";
+      tag.textContent = b.folder;
+      tag.hidden = !b.folder;
+      const edit = document.createElement("button");
+      edit.className = "act";
+      edit.title = t("rename");
+      edit.textContent = "✎";
+      edit.onclick = () => {
+        const input = document.createElement("input");
+        input.value = b.title;
+        const box = document.createElement("input");
+        box.className = "folder";
+        box.value = b.folder;
+        box.placeholder = t("folderPh");
+        box.setAttribute("list", "folderNames");
+        let closed = false;
+        const done = (save) => {
+          if (closed) return;
+          closed = true;
+          const title = input.value.trim();
+          const f = box.value.trim();
+          if (save && (title !== b.title || f !== b.folder)) {
+            b.title = title;
+            b.folder = f;
+            send({ cmd: "bookmarkRename", url: b.url, title, folder: f });
+          }
+          render();
+        };
+        for (const el of [input, box]) {
+          el.onkeydown = (e) => {
+            if (e.key === "Enter") done(true);
+            if (e.key === "Escape") done(false);
+          };
+        }
+        // фокус ушёл из строки совсем — сохранить
+        row.addEventListener("focusout", (e) => { if (!row.contains(e.relatedTarget)) done(true); });
+        row.replaceChildren(input, box);
+        input.focus();
+        input.select();
+      };
+      const rm = document.createElement("button");
+      rm.className = "act";
+      rm.title = t("remove");
+      rm.textContent = "✕";
+      rm.onclick = () => {
+        send({ cmd: "bookmarkRemove", url: b.url });
+        all = all.filter((x) => x !== b);
+        render();
+      };
+      row.append(a, h, tag, edit, rm);
+      return row;
+    }));
+    $("empty").hidden = all.length > 0;
+  }
+
+  window.chrome.webview.addEventListener("message", (e) => {
+    const msg = e.data;
+    if (msg.themeVars) applyTheme(msg.themeVars);
+    if (msg.lang) { lang = msg.lang === "auto" ? sys : (WORDS[msg.lang] ? msg.lang : lang); translate(); }
+    if (msg.bookmarks) { all = msg.bookmarks; render(); }
+  });
+  $("q").addEventListener("input", render);
+
+  translate();
+  send({ cmd: "hello" });
+  send({ cmd: "bookmarks" });
+</script>
+</body>
+</html>

@@ -1,0 +1,509 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod address;
+mod bookmarks;
+mod browser;
+mod cover;
+mod default;
+mod downloads;
+mod efirra;
+mod errors;
+mod extensions;
+mod history;
+mod import;
+mod keys;
+mod menu;
+mod page_translate;
+mod pages;
+mod passwords;
+mod permissions;
+mod popup;
+mod profiles;
+mod rename;
+mod session;
+mod settings;
+mod side;
+mod single;
+mod spaces;
+mod store;
+mod themes;
+mod tiles;
+mod update;
+mod window;
+
+use std::cell::RefCell;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+
+use browser::{Browser, Event, Queue, WM_DRAIN};
+use windows::core::{w, HSTRING, PCWSTR};
+use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Graphics::Gdi::{CreateSolidBrush, MonitorFromRect, MONITOR_DEFAULTTONULL};
+use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
+use windows::Win32::System::DataExchange::COPYDATASTRUCT;
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::HiDpi::{
+    SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+};
+use windows::Win32::UI::WindowsAndMessaging::*;
+
+/// Таймер сна вкладок.
+const TICK: usize = 1;
+
+thread_local! {
+    static APP: RefCell<Option<Browser>> = const { RefCell::new(None) };
+    static QUEUE: RefCell<Option<Rc<Queue>>> = const { RefCell::new(None) };
+    /// Имя класса окон этого профиля: по нему второй запуск находит первый.
+    static CLASS: RefCell<HSTRING> = const { RefCell::new(HSTRING::new()) };
+}
+
+fn main() {
+    unsafe {
+        let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+    }
+    if let Err(e) = run() {
+        eprintln!("[vervalivo] {e}");
+        let text = format!("Vervalivo не запустилась / Vervalivo failed to start\n\n{e}");
+        unsafe {
+            MessageBoxW(None, &HSTRING::from(text), w!("Vervalivo"), MB_ICONERROR);
+        }
+    }
+}
+
+fn run() -> Result<(), String> {
+    // VERVALIVO_HOME — своя папка данных (переносная сборка, тесты)
+    let base = std::env::var("VERVALIVO_HOME")
+        .map(PathBuf::from)
+        // до 2026-11-30 браузер назывался Vzorra: его папка переезжает под новое имя
+        .or_else(|_| std::env::var("LOCALAPPDATA").map(|d| rename::data_dir(Path::new(&d))))
+        .map_err(|_| "нет LOCALAPPDATA".to_string())?;
+    // профиль — своя папка данных и свой экземпляр
+    let profile = profiles::from_args(std::env::args().skip(1));
+    let root = profiles::root(&base, profile.as_deref());
+    let targets = single::targets(std::env::args().skip(1));
+    if std::env::args().any(|a| a == "--restarted") {
+        single::wait_free(&root);
+    }
+    if single::forward(&root, &targets) {
+        return Ok(());
+    }
+    let data_dir = root.join("Profile").to_string_lossy().into_owned();
+    let restore = session::load(&root).unwrap_or_default();
+    let class = single::class_name(&root);
+    register_class(&class)?;
+    // Efirra находит основной профиль Vervalivo по реестру
+    efirra::set_root(&root);
+    update::cleanup(&root);
+    if profile.is_none() && std::env::var("VERVALIVO_HOME").is_err() {
+        rename::registration();
+        let args = browser::browser_arguments(&settings::Settings::load(&root));
+        efirra::register(&root, &class.to_string(), &args);
+    }
+    CLASS.with(|c| *c.borrow_mut() = class.clone());
+    // невидимое окно приложения: очередь и таймеры живут, пока открыто хоть одно окно
+    let host = create_window(&class, true)?;
+    let window = create_window(&class, false)?;
+    refresh_frame(window);
+    // окно показываем до WebView2: созданный в скрытом окне WebView2 считает страницу скрытой
+    show_window(window, restore.windows.first().and_then(|w| w.window));
+    let queue = Queue::new(host);
+    QUEUE.with(|q| *q.borrow_mut() = Some(queue.clone()));
+    let mut browser = Browser::new(window, host, queue, &data_dir, root, restore, targets)?;
+    browser.set_profile(base, profile);
+    APP.with(|a| *a.borrow_mut() = Some(browser));
+    push(Event::Layout(window));
+    wake();
+    unsafe {
+        SetTimer(Some(host), TICK, 30_000, None);
+        cover::watch();
+        let mut msg = MSG::default();
+        while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+            let _ = TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+    }
+    Ok(())
+}
+
+fn wake() {
+    QUEUE.with(|q| {
+        if let Some(q) = q.borrow().as_ref() {
+            q.wake();
+        }
+    });
+}
+
+pub(crate) fn push(event: Event) {
+    QUEUE.with(|q| {
+        if let Some(q) = q.borrow().as_ref() {
+            q.push(event);
+        }
+    });
+}
+
+/// Новое окно браузера (Ctrl+N, вкладку вынесли, окна прошлого раза). Показано сразу.
+pub(crate) fn new_window(place: Option<session::SavedWindow>) -> Option<HWND> {
+    let class = CLASS.with(|c| c.borrow().clone());
+    let window = create_window(&class, false).ok()?;
+    refresh_frame(window);
+    show_window(window, place);
+    Some(window)
+}
+
+/// Сколько точек развёрнутое окно оставляет автоскрытой панели задач, чтобы она выдвигалась.
+const AUTOHIDE_GAP: i32 = 2;
+
+/// У каких краёв монитора окна спрятана панель задач: слева, сверху, справа, снизу.
+fn autohide_taskbar_edges(window: HWND) -> [bool; 4] {
+    use windows::Win32::Graphics::Gdi::{
+        GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+    };
+    use windows::Win32::UI::Shell::{
+        SHAppBarMessage, ABE_BOTTOM, ABE_LEFT, ABE_RIGHT, ABE_TOP, ABM_GETAUTOHIDEBAREX, APPBARDATA,
+    };
+    let mut info = MONITORINFO {
+        cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    let monitor = unsafe { MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST) };
+    if !unsafe { GetMonitorInfoW(monitor, &mut info) }.as_bool() {
+        return [false; 4];
+    }
+    [ABE_LEFT, ABE_TOP, ABE_RIGHT, ABE_BOTTOM].map(|edge| {
+        let mut data = APPBARDATA {
+            cbSize: std::mem::size_of::<APPBARDATA>() as u32,
+            uEdge: edge,
+            rc: info.rcMonitor,
+            ..Default::default()
+        };
+        unsafe { SHAppBarMessage(ABM_GETAUTOHIDEBAREX, &mut data) != 0 }
+    })
+}
+
+/// Пересчитать рамку окна: без системного заголовка (`WM_NCCALCSIZE`).
+fn refresh_frame(window: HWND) {
+    unsafe {
+        let _ = SetWindowPos(
+            window,
+            None,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+        );
+    }
+}
+
+fn register_class(class_name: &HSTRING) -> Result<(), String> {
+    unsafe {
+        let instance = GetModuleHandleW(None).map_err(|e| format!("модуль: {e}"))?;
+        let class = WNDCLASSW {
+            lpfnWndProc: Some(window_proc),
+            hInstance: instance.into(),
+            lpszClassName: PCWSTR(class_name.as_ptr()),
+            hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
+            // значок из ресурсов exe (build.rs, номер 1)
+            hIcon: LoadIconW(Some(instance.into()), PCWSTR(1 as _)).unwrap_or_default(),
+            hbrBackground: CreateSolidBrush(COLORREF(0x0022_130e)),
+            ..Default::default()
+        };
+        if RegisterClassW(&class) == 0 {
+            return Err("класс окна не зарегистрировался".into());
+        }
+        Ok(())
+    }
+}
+
+/// `host` — невидимое окно только для сообщений (его не находит второй запуск).
+fn create_window(class_name: &HSTRING, host: bool) -> Result<HWND, String> {
+    unsafe {
+        let instance = GetModuleHandleW(None).map_err(|e| format!("модуль: {e}"))?;
+        CreateWindowExW(
+            WINDOW_EX_STYLE::default(),
+            class_name,
+            w!("Vervalivo"),
+            WS_OVERLAPPEDWINDOW,
+            CW_USEDEFAULT,
+            CW_USEDEFAULT,
+            1280,
+            800,
+            host.then_some(HWND_MESSAGE),
+            None,
+            Some(instance.into()),
+            None,
+        )
+        .map_err(|e| format!("окно не создалось: {e}"))
+    }
+}
+
+/// Окно там, где его закрыли, если тот монитор ещё на месте.
+fn show_window(window: HWND, saved: Option<session::SavedWindow>) {
+    unsafe {
+        let Some(w) = saved else {
+            let _ = ShowWindow(window, SW_SHOWNORMAL);
+            return;
+        };
+        let rect = RECT {
+            left: w.left,
+            top: w.top,
+            right: w.right,
+            bottom: w.bottom,
+        };
+        if MonitorFromRect(&rect, MONITOR_DEFAULTTONULL).is_invalid() {
+            let _ = ShowWindow(window, SW_SHOWNORMAL);
+            return;
+        }
+        let placement = WINDOWPLACEMENT {
+            length: size_of::<WINDOWPLACEMENT>() as u32,
+            showCmd: if w.maximized {
+                SW_SHOWMAXIMIZED.0 as u32
+            } else {
+                SW_SHOWNORMAL.0 as u32
+            },
+            rcNormalPosition: rect,
+            ..Default::default()
+        };
+        let _ = SetWindowPlacement(window, &placement);
+    }
+}
+
+/// Разбор очереди. Окно может прийти сюда повторно (например, из SetWindowPos),
+/// тогда приложение уже занято и события подождут следующего круга.
+fn drain() {
+    let Some(queue) = QUEUE.with(|q| q.borrow().clone()) else {
+        return;
+    };
+    APP.with(|a| {
+        let Ok(mut app) = a.try_borrow_mut() else {
+            return;
+        };
+        let Some(app) = app.as_mut() else { return };
+        while let Some(event) = queue.pop() {
+            app.handle(event);
+        }
+        app.flush();
+    });
+}
+
+fn with_app(f: impl FnOnce(&mut Browser)) -> bool {
+    let done = APP.with(|a| match a.try_borrow_mut() {
+        Ok(mut app) => match app.as_mut() {
+            Some(app) => {
+                f(app);
+                true
+            }
+            None => false,
+        },
+        Err(_) => false,
+    });
+    wake();
+    done
+}
+
+extern "system" fn window_proc(window: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    match msg {
+        WM_DRAIN => {
+            drain();
+            LRESULT(0)
+        }
+        WM_TIMER if wparam.0 == TICK => {
+            push(Event::Tick);
+            LRESULT(0)
+        }
+        browser::WM_UPDATE => {
+            // поток обновления отдал результат
+            let boxed = unsafe { Box::from_raw(lparam.0 as *mut browser::UpdateFound) };
+            push(Event::Update(*boxed));
+            LRESULT(0)
+        }
+        browser::WM_TRANSLATED => {
+            // поток перевода страницы отдал результат
+            let boxed = unsafe { Box::from_raw(lparam.0 as *mut browser::PageTranslated) };
+            push(Event::PageTranslated(*boxed));
+            LRESULT(0)
+        }
+        browser::WM_ICON => {
+            // поток значка отдал результат
+            let boxed = unsafe { Box::from_raw(lparam.0 as *mut browser::TileIcon) };
+            push(Event::TileIcon(*boxed));
+            LRESULT(0)
+        }
+        browser::WM_INSTALLED => {
+            // поток установки отдал результат: забираем коробку, которую он отдал
+            let boxed = unsafe { Box::from_raw(lparam.0 as *mut browser::Installed) };
+            push(Event::Installed(*boxed));
+            LRESULT(0)
+        }
+        WM_TIMER if wparam.0 == browser::POPUP_TIMER => {
+            unsafe {
+                let _ = KillTimer(Some(window), browser::POPUP_TIMER);
+            }
+            push(Event::PopupLoaded);
+            LRESULT(0)
+        }
+        WM_TIMER if wparam.0 == browser::CYCLE_TIMER => {
+            push(Event::CycleCheck);
+            LRESULT(0)
+        }
+        WM_TIMER if wparam.0 == browser::SIDE_TIMER => {
+            push(Event::SideStep);
+            LRESULT(0)
+        }
+        WM_TIMER if wparam.0 == browser::COVER_TIMER => {
+            unsafe {
+                let _ = KillTimer(Some(window), browser::COVER_TIMER);
+            }
+            push(Event::CoverCheck);
+            LRESULT(0)
+        }
+        WM_TIMER if wparam.0 == browser::ADOPT_TIMER => {
+            unsafe {
+                let _ = KillTimer(Some(window), browser::ADOPT_TIMER);
+            }
+            push(Event::Adopt);
+            LRESULT(0)
+        }
+        WM_NCCALCSIZE if wparam.0 != 0 => unsafe {
+            // свой заголовок: системный убираем, рамки по бокам и снизу оставляем
+            let style = GetWindowLongW(window, GWL_STYLE) as u32;
+            if style & WS_CAPTION.0 != WS_CAPTION.0 {
+                return DefWindowProcW(window, msg, wparam, lparam);
+            }
+            let params = &mut *(lparam.0 as *mut NCCALCSIZE_PARAMS);
+            let top = params.rgrc[0].top;
+            let result = DefWindowProcW(window, msg, wparam, lparam);
+            params.rgrc[0].top = top;
+            if IsZoomed(window).as_bool() {
+                // развёрнутое окно Windows выносит за край экрана на толщину рамки
+                let dpi = windows::Win32::UI::HiDpi::GetDpiForWindow(window);
+                let frame = windows::Win32::UI::HiDpi::GetSystemMetricsForDpi(SM_CYFRAME, dpi)
+                    + windows::Win32::UI::HiDpi::GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
+                params.rgrc[0].top += frame;
+                // автоскрытая панель задач: окно во весь монитор Windows считает полноэкранным
+                // и панель не выдвигает. Оставляем ей 2 точки у её края, как Chrome
+                let edges = autohide_taskbar_edges(window);
+                let rect = &mut params.rgrc[0];
+                if edges[0] {
+                    rect.left += AUTOHIDE_GAP;
+                }
+                if edges[1] {
+                    rect.top += AUTOHIDE_GAP;
+                }
+                if edges[2] {
+                    rect.right -= AUTOHIDE_GAP;
+                }
+                if edges[3] {
+                    rect.bottom -= AUTOHIDE_GAP;
+                }
+            }
+            result
+        },
+        WM_NCHITTEST => unsafe {
+            let hit = DefWindowProcW(window, msg, wparam, lparam);
+            if hit.0 as u32 != HTCLIENT {
+                return hit;
+            }
+            let mut p = windows::Win32::Foundation::POINT {
+                x: (lparam.0 & 0xffff) as i16 as i32,
+                y: ((lparam.0 >> 16) & 0xffff) as i16 as i32,
+            };
+            let _ = windows::Win32::Graphics::Gdi::ScreenToClient(window, &mut p);
+            let dpi = windows::Win32::UI::HiDpi::GetDpiForWindow(window).max(96) as i32;
+            let band = browser::FRAME_TOP * dpi / 96;
+            let mut client = RECT::default();
+            let _ = GetClientRect(window, &mut client);
+            // полоса сверху над панелью — тянуть окно за верхний край
+            if p.y < band && !IsZoomed(window).as_bool() {
+                return LRESULT(if p.x < band * 2 {
+                    HTTOPLEFT
+                } else if p.x >= client.right - band * 2 {
+                    HTTOPRIGHT
+                } else {
+                    HTTOP
+                } as isize);
+            }
+            // свободное место полосы вкладок (WebView2 отдаёт его окну) — заголовок
+            if p.y < band + browser::STRIP_HEIGHT * dpi / 96 {
+                return LRESULT(HTCAPTION as isize);
+            }
+            hit
+        },
+        WM_SIZE => {
+            let minimized = wparam.0 as u32 == SIZE_MINIMIZED;
+            let done = with_app(|app| app.window_resized(window, minimized));
+            if !done && !minimized {
+                push(Event::Layout(window));
+            }
+            LRESULT(0)
+        }
+        WM_ACTIVATE => {
+            if wparam.0 & 0xffff != WA_INACTIVE as usize {
+                push(Event::Activated(window));
+            }
+            unsafe { DefWindowProcW(window, msg, wparam, lparam) }
+        }
+        WM_CLOSE => {
+            // окно закрывает браузер: последнее — с сохранением сессии и выходом
+            push(Event::CloseWindow(window));
+            LRESULT(0)
+        }
+        WM_DPICHANGED => {
+            // Windows подсказывает новый размер окна для нового масштаба
+            let r = unsafe { &*(lparam.0 as *const RECT) };
+            unsafe {
+                let _ = SetWindowPos(
+                    window,
+                    None,
+                    r.left,
+                    r.top,
+                    r.right - r.left,
+                    r.bottom - r.top,
+                    SWP_NOZORDER | SWP_NOACTIVATE,
+                );
+            }
+            push(Event::Layout(window));
+            LRESULT(0)
+        }
+        WM_COPYDATA => {
+            // второй запуск прислал адреса, или команда Efirra
+            let cds = unsafe { &*(lparam.0 as *const COPYDATASTRUCT) };
+            if cds.lpData.is_null() {
+                return LRESULT(0);
+            }
+            if cds.dwData == efirra::MAGIC && cds.cbData <= 64 * 1024 {
+                let data = unsafe {
+                    std::slice::from_raw_parts(cds.lpData as *const u16, cds.cbData as usize / 2)
+                };
+                let (ok, open) = efirra::handle(&String::from_utf16_lossy(data));
+                if let Some(open) = open {
+                    push(Event::EfirraOpen(open));
+                }
+                return LRESULT(ok as isize);
+            }
+            if cds.dwData != single::MAGIC {
+                return LRESULT(0);
+            }
+            let data = unsafe {
+                std::slice::from_raw_parts(cds.lpData as *const u16, cds.cbData as usize / 2)
+            };
+            push(Event::Open(single::decode(data)));
+            LRESULT(1)
+        }
+        WM_SETFOCUS => {
+            with_app(|app| {
+                if app.focus_window(window) {
+                    app.focus_page();
+                }
+            });
+            LRESULT(0)
+        }
+        WM_ENDSESSION if wparam.0 != 0 => {
+            // выход из Windows: окна не закроются по-хорошему, сессию пишем сейчас
+            with_app(|app| app.save_now());
+            LRESULT(0)
+        }
+        _ => unsafe { DefWindowProcW(window, msg, wparam, lparam) },
+    }
+}
