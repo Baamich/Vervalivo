@@ -100,6 +100,21 @@ pub const SIDE_TIMER: usize = 4;
 pub const ADOPT_TIMER: usize = 2;
 /// Повторить проверку перекрытого окна (`cover.rs`) после смены активного окна.
 pub const COVER_TIMER: usize = 7;
+/// Сколько процентов памяти Windows занято, когда уснувшие вкладки выгружаются сразу.
+const TIGHT_MEMORY: u32 = 85;
+
+/// Занятая память Windows, проценты.
+fn memory_load() -> Option<u32> {
+    use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+    let mut status = MEMORYSTATUSEX {
+        dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32,
+        ..Default::default()
+    };
+    unsafe { GlobalMemoryStatusEx(&mut status) }
+        .ok()
+        .map(|_| status.dwMemoryLoad)
+}
+
 /// Проверка повисшей первой загрузки новой страницы.
 pub const STUCK_TIMER: usize = 8;
 /// Через сколько смотреть, не повисла ли первая загрузка (сайт так и не ответил).
@@ -207,7 +222,9 @@ pub enum Event {
     /// Сайт просит разрешение (камера, микрофон…): спросим в панели.
     Permission(crate::permissions::Ask),
     /// Страница начала загрузку: окно WebView2 не показываем, своё.
+    /// Загрузка началась во вкладке.
     Download(
+        u32,
         ICoreWebView2DownloadStartingEventArgs,
         ICoreWebView2Deferral,
     ),
@@ -1463,7 +1480,11 @@ impl Browser {
             Event::Created(id, controller) => self.created(id, controller),
             Event::Changed(id) => self.refresh(id),
             Event::Permission(ask) => {
-                if self.tab(ask.tab).is_some() {
+                let entry = format!("{} {}", ask.kind, crate::permissions::site_of(&ask.origin));
+                if self.settings.blocked.contains(&entry) {
+                    // сайт запрещён «навсегда» целиком — молча отказать
+                    ask.answer(false, false);
+                } else if self.tab(ask.tab).is_some() {
                     self.asks.push(ask);
                     self.panel_dirty = true;
                 } else {
@@ -1603,12 +1624,24 @@ impl Browser {
                 let (client, dpi) = client_and_dpi(self.window);
                 self.resize(client, dpi);
             }
-            Event::Download(args, deferral) => {
+            Event::Download(tab, args, deferral) => {
                 unsafe {
                     if let Err(e) = self.downloads.start(&args, &self.queue, self.private) {
                         eprintln!("[vervalivo] загрузка: {e}");
                     }
                     let _ = deferral.Complete();
+                }
+                // вкладку открыли только ради загрузки (пустая, назад некуда) — станет новой
+                // вкладкой, как в Chrome она закрылась бы; загрузка идёт дальше
+                if let Some(page) = self.tab(tab).and_then(|t| t.page.as_ref().map(|p| (t, p))) {
+                    unsafe {
+                        let mut back = BOOL(0);
+                        let _ = page.1.view.CanGoBack(&mut back);
+                        if source(&page.1.view) == "about:blank" && !back.as_bool() {
+                            page.0.allow_internal.set(true);
+                            let _ = page.1.view.Navigate(&HSTRING::from(pages::NEW_TAB));
+                        }
+                    }
                 }
                 self.each_window(|b| b.panel_dirty = true);
             }
@@ -2312,13 +2345,23 @@ impl Browser {
             .find(|t| t.id == tab)
             .and_then(|t| t.page.as_ref())
             .map(|p| p.view.clone());
+        let mut blocked = false;
         for ask in now {
             if !allow && remember {
                 if let Some(view) = &view {
                     unsafe { crate::permissions::block(view, &ask.origin, ask.kind) };
                 }
+                // и на весь сайт: следующий вопрос со случайного поддомена не покажем
+                let entry = format!("{} {}", ask.kind, crate::permissions::site_of(&ask.origin));
+                if !self.settings.blocked.contains(&entry) && self.settings.blocked.len() < 500 {
+                    self.settings.blocked.push(entry);
+                    blocked = true;
+                }
             }
             ask.answer(allow, remember);
+        }
+        if blocked {
+            self.settings.save(&self.session_dir);
         }
         self.panel_dirty = true;
     }
@@ -2767,10 +2810,12 @@ impl Browser {
         if std::mem::take(&mut self.session_dirty) {
             self.save_session();
         }
-        self.each_window(|b| b.tick_window());
+        // памяти мало (занято 85 % и больше) — уснувшие вкладки выгружаем сразу, не ждём срока
+        let tight = memory_load().is_some_and(|load| load >= TIGHT_MEMORY);
+        self.each_window(|b| b.tick_window(tight));
     }
 
-    fn tick_window(&mut self) {
+    fn tick_window(&mut self, tight: bool) {
         let queue = self.queue.clone();
         let never = self.settings.never_sleep.clone();
         let spaces = std::iter::once(self.space).chain(self.stash.iter().map(|s| s.space));
@@ -2785,7 +2830,8 @@ impl Browser {
                 }
                 let hidden = tab.hidden_since.map(|t| t.elapsed());
                 let busy = tab.audio || tab.loading || tab.new_window.is_some();
-                if hidden.is_some_and(|h| discard.is_some_and(|d| h >= d)) && !busy {
+                let expired = hidden.is_some_and(|h| discard.is_some_and(|d| h >= d));
+                if (expired || (tight && tab.asleep)) && !busy {
                     if let Some(page) = tab.page.take() {
                         tab.pending = Some(tab.url.clone()).filter(|u| !u.is_empty());
                         tab.asleep = false;
@@ -5160,10 +5206,31 @@ impl Browser {
                 return;
             }
             Some("permissions") | Some("permissionReset") => {
+                let whole_site = msg["site"].as_bool() == Some(true);
+                if msg["cmd"] == "permissionReset" && whole_site {
+                    let entry = format!(
+                        "{} {}",
+                        msg["kind"].as_str().unwrap_or_default(),
+                        msg["origin"].as_str().unwrap_or_default()
+                    );
+                    self.settings.blocked.retain(|b| *b != entry);
+                    self.settings.save(&self.session_dir);
+                }
+                // запреты на весь сайт — свои, к списку WebView2
+                let ours: Vec<serde_json::Value> = self
+                    .settings
+                    .blocked
+                    .iter()
+                    .filter_map(|b| b.split_once(' '))
+                    .map(|(kind, site)| {
+                        serde_json::json!({ "origin": site, "kind": kind, "allow": false, "site": true })
+                    })
+                    .collect();
                 let page = view.clone();
                 let send_list = move || unsafe {
                     let target = page.clone();
-                    crate::permissions::list(&page, move |list| {
+                    crate::permissions::list(&page, move |mut list| {
+                        list.extend(ours);
                         let answer = serde_json::json!({ "permissions": list });
                         if pages::is_internal(&source(&target)) {
                             let _ = target.PostWebMessageAsJson(&HSTRING::from(answer.to_string()));
@@ -5171,7 +5238,7 @@ impl Browser {
                     });
                 };
                 unsafe {
-                    if msg["cmd"] == "permissionReset" {
+                    if msg["cmd"] == "permissionReset" && !whole_site {
                         let origin = msg["origin"].as_str().unwrap_or_default();
                         let kind = msg["kind"].as_str().unwrap_or_default();
                         crate::permissions::reset(&view, origin, kind, send_list);
@@ -6360,12 +6427,23 @@ unsafe fn wire_page(
         &NavigationCompletedEventHandler::create(Box::new(move |_, args| {
             let mut ok = BOOL(0);
             let mut status = COREWEBVIEW2_WEB_ERROR_STATUS::default();
-            if let Some(args) = args {
+            if let Some(args) = &args {
                 let _ = args.IsSuccess(&mut ok);
                 let _ = args.WebErrorStatus(&mut status);
             }
             q.push(Event::Loaded(id, ok.as_bool()));
-            if !ok.as_bool() && crate::errors::shown(status) {
+            // переход стал загрузкой: WebView2 отдаёт «связь оборвана» (9) при ответе 200 —
+            // своя страница ошибки закрыла бы страницу, с которой качают
+            let mut http = 0i32;
+            if let Some(a2) = args
+                .as_ref()
+                .and_then(|a| a.cast::<ICoreWebView2NavigationCompletedEventArgs2>().ok())
+            {
+                let _ = a2.HttpStatusCode(&mut http);
+            }
+            let download = status == COREWEBVIEW2_WEB_ERROR_STATUS_CONNECTION_ABORTED
+                && (200..300).contains(&http);
+            if !ok.as_bool() && !download && crate::errors::shown(status) {
                 q.push(Event::Failed(id, status));
             }
             Ok(())
@@ -6452,7 +6530,7 @@ unsafe fn wire_page(
             &DownloadStartingEventHandler::create(Box::new(move |_, args| {
                 if let Some(args) = args {
                     let deferral = args.GetDeferral()?;
-                    q.push(Event::Download(args, deferral));
+                    q.push(Event::Download(id, args, deferral));
                 }
                 Ok(())
             })),

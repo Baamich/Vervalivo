@@ -482,6 +482,7 @@
       permAllowed: "Разрешено",
       permBlocked: "Запрещено",
       permReset: "Сбросить",
+      permWholeSite: "весь сайт",
       perm_mic: "Микрофон",
       perm_camera: "Камера",
       perm_location: "Местоположение",
@@ -618,6 +619,7 @@
       permAllowed: "Allowed",
       permBlocked: "Blocked",
       permReset: "Reset",
+      permWholeSite: "whole site",
       perm_mic: "Microphone",
       perm_camera: "Camera",
       perm_location: "Location",
@@ -761,7 +763,7 @@
         row.className = "perm";
         const site = document.createElement("span");
         site.className = "site";
-        site.textContent = p.origin.replace(/^https:\/\//, "").replace(/\/$/, "");
+        site.textContent = p.origin.replace(/^https:\/\//, "").replace(/\/$/, "") + (p.site ? " · " + t("permWholeSite") : "");
         site.title = p.origin;
         const what = document.createElement("span");
         what.className = "what";
@@ -771,7 +773,7 @@
         state.textContent = t(p.allow ? "permAllowed" : "permBlocked");
         const reset = document.createElement("button");
         reset.textContent = t("permReset");
-        reset.onclick = () => { reset.disabled = true; send({ cmd: "permissionReset", origin: p.origin, kind: p.kind }); };
+        reset.onclick = () => { reset.disabled = true; send({ cmd: "permissionReset", origin: p.origin, kind: p.kind, site: !!p.site }); };
         row.append(site, what, state, reset);
         return row;
       }) : [Object.assign(document.createElement("p"), { className: "hint", textContent: t("permNone") })]));

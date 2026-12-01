@@ -217,21 +217,6 @@ fn autohide_taskbar_edges(window: HWND) -> [bool; 4] {
     edges
 }
 
-/// Весь монитор окна.
-fn monitor_full_rect(window: HWND) -> Option<RECT> {
-    use windows::Win32::Graphics::Gdi::{
-        GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
-    };
-    let mut info = MONITORINFO {
-        cbSize: std::mem::size_of::<MONITORINFO>() as u32,
-        ..Default::default()
-    };
-    let monitor = unsafe { MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST) };
-    unsafe { GetMonitorInfoW(monitor, &mut info) }
-        .as_bool()
-        .then_some(info.rcMonitor)
-}
-
 /// Рабочая область монитора окна (без закреплённой панели задач; с автоскрытой — весь монитор).
 fn work_rect(window: HWND) -> Option<RECT> {
     use windows::Win32::Graphics::Gdi::{
@@ -484,8 +469,7 @@ extern "system" fn window_proc(window: HWND, msg: u32, wparam: WPARAM, lparam: L
             params.rgrc[0].top = top;
             if IsZoomed(window).as_bool() {
                 // развёрнутое окно Windows выносит за край экрана на толщину рамки: страница —
-                // это всё окно в пределах рабочей области (у края автоскрытой панели окно уже
-                // короче, см. WM_GETMINMAXINFO)
+                // это всё окно в пределах рабочей области
                 if let Some(mon) = work_rect(window) {
                     params.rgrc[0] = RECT {
                         left: whole.left.max(mon.left),
@@ -494,29 +478,23 @@ extern "system" fn window_proc(window: HWND, msg: u32, wparam: WPARAM, lparam: L
                         bottom: whole.bottom.min(mon.bottom),
                     };
                 }
-            }
-            result
-        },
-        WM_GETMINMAXINFO => unsafe {
-            let result = DefWindowProcW(window, msg, wparam, lparam);
-            // автоскрытая панель задач: окно во весь монитор Windows считает полноэкранным и
-            // панель не выдвигает (так было 01.12). У края панели развёрнутое окно кончается на
-            // 2 точки раньше края экрана: мышь там попадает уже не в окно, панель выезжает
-            let info = &mut *(lparam.0 as *mut MINMAXINFO);
-            let dpi = windows::Win32::UI::HiDpi::GetDpiForWindow(window);
-            let frame = windows::Win32::UI::HiDpi::GetSystemMetricsForDpi(SM_CXFRAME, dpi)
-                + windows::Win32::UI::HiDpi::GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
-            // развёрнутое окно задаём явно от рабочей области: рамка за краем экрана, как
-            // у Windows, а у края автоскрытой панели — наоборот, 2 точки до края
-            if let (Some(mon), Some(work)) = (monitor_full_rect(window), work_rect(window)) {
+                // автоскрытая панель задач: окно, чья страница во весь монитор, Windows считает
+                // полноэкранным и панель не выдвигает. Оставляем ей 2 точки у её края, как
+                // Chrome (размер самого развёрнутого окна Windows менять не даёт — 01.12)
                 let edges = autohide_taskbar_edges(window);
-                let out = |edge: usize| if edges[edge] { -AUTOHIDE_GAP } else { frame };
-                info.ptMaxPosition.x = work.left - mon.left - out(0);
-                info.ptMaxPosition.y = work.top - mon.top - out(1);
-                info.ptMaxSize.x = work.right - work.left + out(0) + out(2);
-                info.ptMaxSize.y = work.bottom - work.top + out(1) + out(3);
-                info.ptMaxTrackSize.x = info.ptMaxTrackSize.x.max(info.ptMaxSize.x);
-                info.ptMaxTrackSize.y = info.ptMaxTrackSize.y.max(info.ptMaxSize.y);
+                let rect = &mut params.rgrc[0];
+                if edges[0] {
+                    rect.left += AUTOHIDE_GAP;
+                }
+                if edges[1] {
+                    rect.top += AUTOHIDE_GAP;
+                }
+                if edges[2] {
+                    rect.right -= AUTOHIDE_GAP;
+                }
+                if edges[3] {
+                    rect.bottom -= AUTOHIDE_GAP;
+                }
             }
             result
         },

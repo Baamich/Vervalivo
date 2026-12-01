@@ -1011,6 +1011,10 @@
   }
 
   tabMenuEl.addEventListener("focusout", (e) => {
+    if (tabMenuEl.dataset.downloads && performance.now() < dlGrace) {
+      setTimeout(() => { if (!tabMenuEl.hidden) tabMenuEl.focus(); }, 0);
+      return;
+    }
     if (!tabMenuEl.contains(e.relatedTarget) && !$("extmenu").contains(e.relatedTarget)) {
       if (tabMenuEl.dataset.group) groupMenuClosed = { id: Number(tabMenuEl.dataset.group), at: performance.now() };
       const input = tabMenuEl.querySelector("input");
@@ -1402,6 +1406,7 @@
   // новая загрузка открывает список сама (щелчок в любом месте его закроет); закончились все —
   // на кнопке галочка или крестик последней, пока список не открыли
   let dlKnown = null;
+  let dlGrace = 0;
   let dlWasActive = 0;
   function showDownloads() {
     const list = state.downloads || [];
@@ -1417,11 +1422,15 @@
       const started = fresh.some((d) => d.state === "progress" || d.state === "paused");
       if (started) dl.classList.remove("ok", "bad");
       if (started && state.foreground && !(!tabMenuEl.hidden && tabMenuEl.dataset.downloads)) {
+        // фокус приходит в панель не сразу и на миг уходит со списка: первую секунду список
+        // забирает его обратно, дальше любой щелчок мимо закрывает
+        dlGrace = performance.now() + 1000;
         send({ cmd: "focusPanel" });
         openDownloads();
       }
     }
-    if (dlWasActive > 0 && !state.dlActive && list.length) {
+    const listOpen = !tabMenuEl.hidden && tabMenuEl.dataset.downloads;
+    if (dlWasActive > 0 && !state.dlActive && list.length && !listOpen) {
       const last = list.reduce((a, b) => (b.id > a.id ? b : a));
       dl.classList.toggle("ok", last.state === "done");
       dl.classList.toggle("bad", last.state === "failed");
@@ -1436,6 +1445,10 @@
     }
   }
   $("dl").addEventListener("pointerdown", (e) => { e.preventDefault(); openDownloads(); });
+  // щелчок в страницу или в другое окно: панель теряет фокус — открытый список загрузок закрыть
+  window.addEventListener("blur", () => {
+    if (!tabMenuEl.hidden && tabMenuEl.dataset.downloads && performance.now() >= dlGrace) closeTabMenu();
+  });
 
   // перетаскивание вкладки — на уровне окна: за краем панели захват мыши в DOM слетает,
   // а события всё равно приходят сюда

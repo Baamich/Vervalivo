@@ -48,6 +48,9 @@ pub struct Settings {
     pub timezone: String,
     /// Сайты, которые не засыпают никогда (без `www.`).
     pub never_sleep: Vec<String>,
+    /// «Запретить навсегда» на весь сайт со всеми поддоменами: «вид сайт»,
+    /// например «notifications iyuslot.com» (`permissions::site_of`).
+    pub blocked: Vec<String>,
     /// Часы новой вкладки по порядку: пусто — свой пояс (`timezone`), иначе имя IANA. До трёх.
     pub clocks: Vec<String>,
     /// Расширения на панели всегда (id WebView2) и недавно открытые, свежие первыми.
@@ -81,6 +84,7 @@ impl Default for Settings {
             custom_search: String::new(),
             timezone: String::new(),
             never_sleep: Vec::new(),
+            blocked: Vec::new(),
             clocks: vec![String::new()],
             ext_pinned: Vec::new(),
             ext_recent: Vec::new(),
@@ -141,6 +145,7 @@ impl Settings {
             "customSearch": self.custom_search,
             "timezone": self.timezone,
             "neverSleep": self.never_sleep,
+            "blockedSites": self.blocked,
             "clocks": self.clocks,
             "extPinned": self.ext_pinned,
             "extRecent": self.ext_recent,
@@ -250,6 +255,26 @@ impl Settings {
             if clocks.len() <= 3 && clocks.iter().filter(|c| c.is_empty()).count() == 1 {
                 self.clocks = clocks;
             }
+        }
+        if let Some(list) = v["blockedSites"].as_array() {
+            self.blocked = list
+                .iter()
+                .filter_map(|b| b.as_str())
+                .filter(|b| {
+                    b.split_once(' ').is_some_and(|(kind, site)| {
+                        !kind.is_empty()
+                            && kind.chars().all(|c| c.is_ascii_lowercase())
+                            && !site.is_empty()
+                            && site.len() < 256
+                            && site.chars().all(|c| {
+                                c.is_ascii_alphanumeric()
+                                    || matches!(c, '.' | '-' | '[' | ']' | ':')
+                            })
+                    })
+                })
+                .take(500)
+                .map(String::from)
+                .collect();
         }
         if let Some(list) = v["neverSleep"].as_array() {
             self.never_sleep = list

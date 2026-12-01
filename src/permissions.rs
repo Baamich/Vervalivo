@@ -141,6 +141,78 @@ pub unsafe fn list(view: &ICoreWebView2, done: impl FnOnce(Vec<serde_json::Value
     let _ = profile.GetNonDefaultPermissionSettings(&handler);
 }
 
+/// Сайт адреса для запрета «навсегда»: домен, который покупают (`a.b.iyuslot.com` →
+/// `iyuslot.com`). Сайты-ловушки спрашивают с нового случайного поддомена каждый раз — запрет
+/// на точный адрес их не держал (01.12). Общие хостинги и двухуровневые зоны — на уровень глубже,
+/// чтобы не запретить чужие сайты. IP и `localhost` — как есть.
+pub fn site_of(origin: &str) -> String {
+    let rest = origin.split_once("://").map_or(origin, |(_, r)| r);
+    let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    if let Some(v6) = host.strip_prefix('[') {
+        return format!("[{}]", v6.split(']').next().unwrap_or_default());
+    }
+    let host = host
+        .split(':')
+        .next()
+        .unwrap_or_default()
+        .trim_end_matches('.')
+        .to_ascii_lowercase();
+    if host.parse::<std::net::Ipv4Addr>().is_ok() || !host.contains('.') {
+        return host;
+    }
+    const DEEPER: [&str; 40] = [
+        "co.uk",
+        "org.uk",
+        "ac.uk",
+        "gov.uk",
+        "me.uk",
+        "com.au",
+        "net.au",
+        "org.au",
+        "co.nz",
+        "co.jp",
+        "ne.jp",
+        "or.jp",
+        "co.kr",
+        "com.br",
+        "com.cn",
+        "com.tr",
+        "com.ua",
+        "co.za",
+        "com.mx",
+        "com.ar",
+        "co.in",
+        "com.sg",
+        "com.hk",
+        "com.tw",
+        "co.il",
+        "com.pl",
+        "msk.ru",
+        "spb.ru",
+        "com.ru",
+        "github.io",
+        "gitlab.io",
+        "blogspot.com",
+        "herokuapp.com",
+        "vercel.app",
+        "netlify.app",
+        "pages.dev",
+        "web.app",
+        "firebaseapp.com",
+        "workers.dev",
+        "appspot.com",
+    ];
+    let labels: Vec<&str> = host.split('.').collect();
+    let n = labels.len();
+    let two = labels[n - 2..].join(".");
+    let keep = if n >= 3 && DEEPER.contains(&two.as_str()) {
+        3
+    } else {
+        2
+    };
+    labels[n - keep..].join(".")
+}
+
 /// Запретить сайту навсегда: запись в профиль прямо, а не только «запомнить ответ» на
 /// вопрос — так запрет держится и для следующих вопросов того же вида.
 pub unsafe fn block(view: &ICoreWebView2, origin: &str, kind_key: &str) {
@@ -194,6 +266,21 @@ pub unsafe fn reset(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sites() {
+        assert_eq!(
+            site_of("https://ubrjp-g7ej85a13.iyuslot.com"),
+            "iyuslot.com"
+        );
+        assert_eq!(site_of("https://www.Example.com:8443/a"), "example.com");
+        assert_eq!(site_of("https://news.bbc.co.uk"), "bbc.co.uk");
+        assert_eq!(site_of("https://someone.github.io"), "someone.github.io");
+        assert_eq!(site_of("http://127.0.0.1:19777"), "127.0.0.1");
+        assert_eq!(site_of("http://localhost:3000"), "localhost");
+        assert_eq!(site_of("http://[::1]:80"), "[::1]");
+        assert_eq!(site_of("https://vk.com"), "vk.com");
+    }
 
     #[test]
     fn origins_and_kinds() {
