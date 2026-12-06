@@ -25,15 +25,15 @@ It is made to stay out of the way while something heavier runs — a game or a s
 - Tabs, windows, private window, pinned tabs and tab groups, dragging tabs between windows.
 - **Spaces** on a narrow left rail: separate sets of tabs (work, games, music…), each with its own sleep time.
 - Bookmarks, history, downloads, site permissions, own context menu.
-- **Passwords** encrypted by Windows (DPAPI), saved with the user name, including two-step sign-ins (Google, Twitch).
+- **Passwords** encrypted by Windows (DPAPI), saved with the user name, including two-step sign-ins (Google, Twitch). A password reaches a site only after you click it in the list, and only the site it was saved for. A copied password stays out of clipboard history (Win+V) and is cleared after 30 seconds.
 - **New tab** with your own tiles and up to three clocks in different time zones.
 - **Translation** of the whole page in place, like Chrome (click again for the original), and of selected text in a side panel.
-- **Chrome Web Store extensions** — straight from the store's blue "Add" button. Extensions get the same ID as in Chrome, so the ones that check their ID with a server work too. Right-click an extension for options, store page, pin, disable, remove.
+- **Chrome Web Store extensions** — straight from the store's blue "Add" button. Extensions get the same ID as in Chrome, so the ones that check their ID with a server work too. Before installing, a card shows what the extension will be able to do, with access to all sites and risky permissions highlighted. Right-click an extension for options, store page, pin, disable, remove.
 - Sites and extensions see Vervalivo as Chrome of the same version (switch to "Edge" in settings).
 - **Themes:** 6 light and 7 dark, a theme editor (a built-in theme is saved as your own copy), themes as files. Sites follow the dark or light theme.
 - Moving in from Chrome, Opera GX, Opera, Edge, Yandex Browser, Brave, Vivaldi.
 - Default browser, single instance, recovery after crashes.
-- Updates itself from this repository's releases (Settings → About Vervalivo).
+- Updates itself from this repository's releases (Settings → About Vervalivo), only with a valid signature of the release key.
 - Russian and English interface, switched on the fly.
 
 <p>
@@ -43,15 +43,33 @@ It is made to stay out of the way while something heavier runs — a game or a s
 
 ## Install
 
-1. Download `Vervalivo-Setup-0.1.0.exe` from [Releases](https://github.com/Baamich/Vervalivo/releases/latest).
+1. Download `Vervalivo-Setup-<version>.exe` from [Releases](https://github.com/Baamich/Vervalivo/releases/latest).
 2. Run it: choose a folder, Start menu and desktop shortcuts. No administrator rights needed — it installs for your user only.
 3. To remove: Windows Settings → Apps → Vervalivo.
 
-`Vervalivo-0.1.0.exe` is the same browser without an installer (portable). Each file has a `.sha256` next to it.
+`Vervalivo-<version>.exe` is the same browser without an installer (portable). Each file has a `.sha256` and a `.sig` next to it — see [Verifying a download](#verifying-a-download).
 
-The files are not code-signed yet, so Windows SmartScreen may warn on first launch: **More info → Run anyway**.
+The files have our own release signature but no paid Windows code-signing certificate yet, so Windows SmartScreen may warn on first launch: **More info → Run anyway**.
 
 **Requirements:** Windows 10 or 11 (64-bit) with the Microsoft Edge WebView2 Runtime — it comes with Windows 11 and current Windows 10.
+
+## Verifying a download
+
+Every release file has a `.sha256` and a `.sig` next to it. The `.sig` is an ECDSA P-256 signature made with the release key; its public half is in [keys/release-p256.pub](keys/release-p256.pub) and is built into the browser. Vervalivo installs an update only when this signature is valid — a matching checksum alone is not enough, and an older version cannot pass for a newer one.
+
+To check a file yourself (Windows PowerShell, in the folder with the downloads):
+
+```powershell
+$v = "0.1.4"; $f = "Vervalivo-Setup-$v.exe"; $kind = "vervalivo-setup"   # portable: "Vervalivo-$v.exe", "vervalivo-update"
+$key = (Invoke-RestMethod "https://raw.githubusercontent.com/Baamich/Vervalivo/v$v/keys/release-p256.pub").Trim().Split("`n")[0]
+$bytes = { param($s) [byte[]](-split ($s.Trim() -replace '..', '0x$& ')) }
+$blob = [byte[]](0x45, 0x43, 0x53, 0x31, 0x20, 0, 0, 0) + (& $bytes $key)
+$ecdsa = New-Object Security.Cryptography.ECDsaCng ([Security.Cryptography.CngKey]::Import($blob, [Security.Cryptography.CngKeyBlobFormat]::EccPublicBlob))
+$hash = (Get-FileHash $f -Algorithm SHA256).Hash.ToLower()
+$ecdsa.VerifyData([Text.Encoding]::UTF8.GetBytes("$kind $v $hash"), (& $bytes (Get-Content "$f.sig" -Raw)), [Security.Cryptography.HashAlgorithmName]::SHA256)
+```
+
+`True` means the file is exactly what the author signed.
 
 ## Efirra
 
@@ -65,7 +83,7 @@ Rust stable (MSVC) on Windows:
 cargo build --release
 ```
 
-`target\release\vervalivo.exe` is the browser, `target\release\vervalivo-setup.exe` is the installer stub. `scripts\release.ps1` runs the checks (fmt, clippy, tests) and puts both release files with checksums into `dist\`.
+`target\release\vervalivo.exe` is the browser, `target\release\vervalivo-setup.exe` is the installer stub. `scripts\release.ps1` runs the checks (fmt, clippy, tests) and puts both release files with checksums and signatures into `dist\` (signing needs the release key, which only the author has). Every push is also checked by GitHub Actions: fmt, clippy, tests, `cargo deny` (licenses, sources, advisories) and `cargo audit`.
 
 To try a build without touching your main profile, give it its own data folder:
 
@@ -75,7 +93,16 @@ $env:VERVALIVO_HOME = "$env:TEMP\vervalivo-test"; .\target\release\vervalivo.exe
 
 ## Privacy
 
-No telemetry and no accounts. History, bookmarks, passwords and settings stay in `%LOCALAPPDATA%\Vervalivo`. Address bar suggestions come from your own history. Beyond the pages you open, the network is used only for: tile icons from the sites themselves, extensions from the Chrome Web Store, page translation (Google Translate, when you ask for it) and the update check against this repository's releases.
+No telemetry and no accounts. History, bookmarks, passwords and settings stay in `%LOCALAPPDATA%\Vervalivo`. Address bar suggestions come from your own history.
+
+Everything the browser itself sends over the network is listed in **Settings → Privacy → Where Vervalivo connects**, with what is sent and how to turn it off:
+
+- Microsoft SmartScreen (built into WebView2): addresses of pages and downloads are checked with Microsoft — on by default, can be turned off.
+- GitHub: the update check once per start — can be turned off (the button in About still works).
+- Chrome Web Store: installing extensions when you ask, and an update check once per start (ids and versions of installed extensions) — can be turned off.
+- Google Translate: only when you translate.
+- The sites themselves: icons for bookmarks and tiles.
+- Microsoft: updates of the WebView2 engine, managed by Windows.
 
 ## License
 

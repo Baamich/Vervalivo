@@ -336,9 +336,11 @@ mod tests {
     #[ignore]
     fn release_key_signs() {
         let sig = std::env::var("VERVALIVO_SIG").unwrap();
+        // `VERVALIVO_KEYS` — свой список ключей (проверка скрипта на тестовом ключе)
+        let keys = std::env::var("VERVALIVO_KEYS").unwrap_or_else(|_| KEYS.to_string());
         let abc = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
-        assert!(signed("vervalivo-update", "0.0.1", abc, &sig));
-        assert!(!signed("vervalivo-update", "0.0.2", abc, &sig));
+        assert!(signed_by(&keys, "vervalivo-update", "0.0.1", abc, &sig));
+        assert!(!signed_by(&keys, "vervalivo-update", "0.0.2", abc, &sig));
     }
 
     /// Собранный `scripts/release.ps1` exe этой версии подписан вшитым ключом:

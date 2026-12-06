@@ -7,6 +7,15 @@ $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
 $version = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"').Matches[0].Groups[1].Value
+# release key (scripts\release-key.ps1): checked before the long build; its public key must be
+# among those built into vervalivo.exe, or the update would be refused
+$releaseKey = Get-ChildItem Cert:\CurrentUser\My |
+  Where-Object { $_.Subject -eq "CN=Vervalivo Release P256" -and $_.HasPrivateKey } |
+  Sort-Object NotBefore -Descending | Select-Object -First 1
+if (-not $releaseKey) { throw "no release key: run scripts\release-key.ps1 (or -Restore from your copy)" }
+$pubBlob = ([System.Security.Cryptography.X509Certificates.ECDsaCertificateExtensions]::GetECDsaPublicKey($releaseKey)).Key.Export([System.Security.Cryptography.CngKeyBlobFormat]::EccPublicBlob)
+$pubHex = -join ($pubBlob[8..($pubBlob.Length - 1)] | ForEach-Object { $_.ToString("x2") })
+if (@(Get-Content (Join-Path $root "keys\release-p256.pub")) -notcontains $pubHex) { throw "release key is not in keys\release-p256.pub" }
 cargo fmt --check
 if ($LASTEXITCODE -ne 0) { throw "cargo fmt" }
 cargo clippy --all-targets -- -D warnings
@@ -31,17 +40,12 @@ function Write-Sha($file) {
 
 # signature with the release key (scripts\release-key.ps1) over "<kind> <version> <sha256>",
 # so a signed file of one kind or version cannot pass for another; vervalivo.exe checks it
-$keyName = "Vervalivo Release P256"
-if (-not [System.Security.Cryptography.CngKey]::Exists($keyName)) { throw "no release key: run scripts\release-key.ps1" }
 function Write-Sig($file, $kind) {
   $hash = (Get-FileHash $file -Algorithm SHA256).Hash.ToLower()
   $msg = [Text.Encoding]::UTF8.GetBytes("$kind $version $hash")
-  $key = [System.Security.Cryptography.CngKey]::Open($keyName)
-  $ecdsa = New-Object System.Security.Cryptography.ECDsaCng($key)
-  $ecdsa.HashAlgorithm = [System.Security.Cryptography.CngAlgorithm]::Sha256
-  $sig = $ecdsa.SignData($msg)
+  $ecdsa = [System.Security.Cryptography.X509Certificates.ECDsaCertificateExtensions]::GetECDsaPrivateKey($releaseKey)
+  $sig = $ecdsa.SignData($msg, [System.Security.Cryptography.HashAlgorithmName]::SHA256)
   $ecdsa.Dispose()
-  $key.Dispose()
   Set-Content -Path "$file.sig" -Value (-join ($sig | ForEach-Object { $_.ToString("x2") })) -Encoding ascii -NoNewline
   Write-Host "$(Split-Path -Leaf $file).sig"
 }

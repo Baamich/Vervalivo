@@ -1,33 +1,84 @@
-# Release signing key of Vervalivo: ECDSA P-256 in the Windows key store of this user
-# (Microsoft Software Key Storage Provider), not exportable. The private key never lands in a
-# file; release.ps1 signs with it by name. The public key goes to keys\release-p256.pub and is
-# built into vervalivo.exe, which installs an update only with a valid signature.
-# Run once from the project folder: powershell -ExecutionPolicy Bypass -File scripts\release-key.ps1
-# If this Windows account or the computer is lost, so is the key: make a new one, add its
-# public key next to the old one and ship a release with both by hand (installer).
+# Release signing key of Vervalivo: ECDSA P-256 in a self-signed certificate in the store of this
+# Windows user (Cert:\CurrentUser\My). vervalivo.exe has the public key built in
+# (keys\release-p256.pub) and installs an update only with a valid signature (release.ps1 signs).
+#
+#   powershell -ExecutionPolicy Bypass -File scripts\release-key.ps1            create the key (once)
+#   powershell -ExecutionPolicy Bypass -File scripts\release-key.ps1 -Backup    save a copy: a .pfx
+#       file locked with a password you type; keep the file anywhere, the password elsewhere
+#   powershell -ExecutionPolicy Bypass -File scripts\release-key.ps1 -Restore <file.pfx>
+#       after reinstalling Windows: put the key back from that copy
+#
+# Whoever has both the .pfx and its password can sign "updates" that every Vervalivo installs.
+param(
+  [switch]$Backup,
+  [string]$Restore = "",
+  [string]$Out = "",
+  [string]$Subject = "CN=Vervalivo Release P256",
+  [string]$PubFile = ""
+)
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
-$name = "Vervalivo Release P256"
-$alg = [System.Security.Cryptography.CngAlgorithm]::ECDsaP256
-if ([System.Security.Cryptography.CngKey]::Exists($name)) {
-  $key = [System.Security.Cryptography.CngKey]::Open($name)
-  Write-Host "key '$name' already exists"
-} else {
-  $params = New-Object System.Security.Cryptography.CngKeyCreationParameters
-  $params.ExportPolicy = [System.Security.Cryptography.CngExportPolicies]::None
-  $params.KeyUsage = [System.Security.Cryptography.CngKeyUsages]::Signing
-  $key = [System.Security.Cryptography.CngKey]::Create($alg, $name, $params)
-  Write-Host "key '$name' created"
+if ($PubFile -eq "") { $PubFile = Join-Path $root "keys\release-p256.pub" }
+
+function Find-Key {
+  Get-ChildItem Cert:\CurrentUser\My |
+    Where-Object { $_.Subject -eq $Subject -and $_.HasPrivateKey } |
+    Sort-Object NotBefore -Descending | Select-Object -First 1
 }
-# BCRYPT_ECCPUBLIC_BLOB: magic (4), key length (4), X (32), Y (32)
-$blob = $key.Export([System.Security.Cryptography.CngKeyBlobFormat]::EccPublicBlob)
-$xy = $blob[8..($blob.Length - 1)]
-$hex = -join ($xy | ForEach-Object { $_.ToString("x2") })
-$dir = Join-Path $root "keys"
-New-Item -ItemType Directory -Force $dir | Out-Null
-$file = Join-Path $dir "release-p256.pub"
+
+function Public-Hex($cert) {
+  $ecdsa = [System.Security.Cryptography.X509Certificates.ECDsaCertificateExtensions]::GetECDsaPublicKey($cert)
+  # BCRYPT_ECCPUBLIC_BLOB: magic (4), key length (4), X (32), Y (32)
+  $blob = $ecdsa.Key.Export([System.Security.Cryptography.CngKeyBlobFormat]::EccPublicBlob)
+  -join ($blob[8..($blob.Length - 1)] | ForEach-Object { $_.ToString("x2") })
+}
+
+function Read-Password([string]$prompt, [switch]$Twice) {
+  $a = Read-Host $prompt -AsSecureString
+  if ($Twice) {
+    $b = Read-Host "Same password again" -AsSecureString
+    $pa = [Runtime.InteropServices.Marshal]::PtrToStringBSTR([Runtime.InteropServices.Marshal]::SecureStringToBSTR($a))
+    $pb = [Runtime.InteropServices.Marshal]::PtrToStringBSTR([Runtime.InteropServices.Marshal]::SecureStringToBSTR($b))
+    if ($pa -ne $pb) { throw "passwords differ" }
+    if ($pa.Length -lt 12) { throw "use at least 12 characters" }
+  }
+  $a
+}
+
+if ($Restore -ne "") {
+  $pw = Read-Password "Password of $Restore"
+  $cert = Import-PfxCertificate -FilePath $Restore -CertStoreLocation Cert:\CurrentUser\My -Password $pw -Exportable
+  Write-Host "restored: $($cert.Subject), public key $(Public-Hex $cert)"
+  $known = @()
+  if (Test-Path $PubFile) { $known = @(Get-Content $PubFile) }
+  if ($known -notcontains (Public-Hex $cert)) { Write-Warning "this key is not in $PubFile" }
+  return
+}
+
+$cert = Find-Key
+if ($Backup) {
+  if (-not $cert) { throw "no release key here: run this script without -Backup first" }
+  if ($Out -eq "") { $Out = Join-Path ([Environment]::GetFolderPath("Desktop")) "vervalivo-release-key.pfx" }
+  $pw = Read-Password "Password for the copy (12+ characters, keep it apart from the file)" -Twice
+  Export-PfxCertificate -Cert $cert -FilePath $Out -Password $pw -CryptoAlgorithmOption AES256_SHA256 | Out-Null
+  Write-Host "copy of the release key: $Out"
+  return
+}
+
+if ($cert) {
+  Write-Host "release key already exists: $($cert.Thumbprint)"
+} else {
+  $cert = New-SelfSignedCertificate -Subject $Subject -FriendlyName "Vervalivo release signing" `
+    -KeyAlgorithm ECDSA_nistP256 -KeyExportPolicy Exportable -KeyUsage DigitalSignature `
+    -Provider "Microsoft Software Key Storage Provider" -CertStoreLocation Cert:\CurrentUser\My `
+    -NotAfter (Get-Date).AddYears(50)
+  Write-Host "release key created: $($cert.Thumbprint)"
+}
+$hex = Public-Hex $cert
+New-Item -ItemType Directory -Force (Split-Path -Parent $PubFile) | Out-Null
 $lines = @()
-if (Test-Path $file) { $lines = @(Get-Content $file | Where-Object { $_.Trim() -ne "" }) }
+if (Test-Path $PubFile) { $lines = @(Get-Content $PubFile | Where-Object { $_.Trim() -ne "" }) }
 if ($lines -notcontains $hex) { $lines += $hex }
-Set-Content -Path $file -Value ($lines -join "`n") -Encoding ascii -NoNewline
-Write-Host "public key in keys\release-p256.pub: $hex"
+Set-Content -Path $PubFile -Value ($lines -join "`n") -Encoding ascii -NoNewline
+Write-Host "public key in $PubFile`: $hex"
+Write-Host "now make a copy: scripts\release-key.ps1 -Backup"
