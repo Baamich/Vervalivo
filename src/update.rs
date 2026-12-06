@@ -1,6 +1,8 @@
 //! Обновление самого Vervalivo (шаг 4.3) из публичных релизов GitHub (шаг 8.4).
 //! Раз за запуск в фоне спрашиваем последний релиз; новее — качаем exe в `update/`, сверяем
-//! SHA-256 из файла `.sha256` того же релиза. Ставим только по кнопке: работающий exe Windows
+//! SHA-256 из файла `.sha256` того же релиза и подпись ключом релизов (`.sig`, ECDSA P-256,
+//! открытый ключ вшит в exe): SHA-256 из того же релиза не спасает, если чужой получит доступ
+//! к релизам на GitHub, а подписать без ключа владельца он не сможет. Ставим только по кнопке: работающий exe Windows
 //! переименовать даёт — старый становится `vervalivo.old.exe`, новый встаёт на его место,
 //! Vervalivo перезапускается. `vervalivo.old.exe` стирается при следующем запуске.
 //! Сеть — `curl.exe` из Windows, как у магазина расширений.
@@ -23,6 +25,7 @@ pub struct Release {
     pub version: String,
     pub exe: String,
     pub sha256: Option<String>,
+    pub sig: Option<String>,
     pub notes: String,
 }
 
@@ -52,6 +55,7 @@ pub fn parse(json: &str) -> Option<Release> {
         version,
         exe: url(".exe")?,
         sha256: url(".exe.sha256").or_else(|| url(".sha256")),
+        sig: url(".exe.sig"),
         notes: v["body"]
             .as_str()
             .unwrap_or_default()
@@ -112,7 +116,76 @@ pub fn sha256_bytes(data: &[u8]) -> Option<[u8; 32]> {
     }
 }
 
-/// Скачать exe релиза в `dir/update` и сверить SHA-256. Путь к готовому файлу.
+/// Открытые ключи релизов: X‖Y точки P-256 в hex, по ключу в строке (`scripts/release-key.ps1`).
+/// Новый ключ (старый потерян) встаёт рядом, старые остаются.
+const KEYS: &str = include_str!("../keys/release-p256.pub");
+
+fn from_hex(text: &str) -> Option<Vec<u8>> {
+    let text = text.trim();
+    if !text.len().is_multiple_of(2) || !text.is_ascii() {
+        return None;
+    }
+    (0..text.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&text[i..i + 2], 16).ok())
+        .collect()
+}
+
+/// Подпись ECDSA P-256 (r‖s, 64 байта) над SHA-256 сообщения, ключ — X‖Y (64 байта). CNG Windows.
+pub fn verify_with(public: &[u8], message: &[u8], signature: &[u8]) -> bool {
+    use windows::Win32::Security::Cryptography::{
+        BCryptDestroyKey, BCryptImportKeyPair, BCryptVerifySignature, BCRYPT_ECCPUBLIC_BLOB,
+        BCRYPT_ECDSA_P256_ALG_HANDLE, BCRYPT_ECDSA_PUBLIC_P256_MAGIC, BCRYPT_FLAGS,
+        BCRYPT_KEY_HANDLE,
+    };
+    if public.len() != 64 || signature.len() != 64 {
+        return false;
+    }
+    let Some(hash) = sha256_bytes(message) else {
+        return false;
+    };
+    // BCRYPT_ECCKEY_BLOB: магия, длина координаты, затем X и Y
+    let mut blob = Vec::with_capacity(72);
+    blob.extend_from_slice(&BCRYPT_ECDSA_PUBLIC_P256_MAGIC.to_le_bytes());
+    blob.extend_from_slice(&32u32.to_le_bytes());
+    blob.extend_from_slice(public);
+    let mut key = BCRYPT_KEY_HANDLE::default();
+    unsafe {
+        if BCryptImportKeyPair(
+            BCRYPT_ECDSA_P256_ALG_HANDLE,
+            None,
+            BCRYPT_ECCPUBLIC_BLOB,
+            &mut key,
+            &blob,
+            0,
+        )
+        .is_err()
+        {
+            return false;
+        }
+        let ok = BCryptVerifySignature(key, None, &hash, signature, BCRYPT_FLAGS(0)).is_ok();
+        let _ = BCryptDestroyKey(key);
+        ok
+    }
+}
+
+/// Файл подписан ключом релизов Vervalivo: подпись над `<вид> <версия> <sha256>` — подписанный
+/// установщик не сойдёт за exe обновления, а старая версия — за новую.
+pub fn signed(kind: &str, version: &str, sha256: &str, signature_hex: &str) -> bool {
+    signed_by(KEYS, kind, version, sha256, signature_hex)
+}
+
+fn signed_by(keys: &str, kind: &str, version: &str, sha256: &str, signature_hex: &str) -> bool {
+    let Some(signature) = from_hex(signature_hex) else {
+        return false;
+    };
+    let message = format!("{kind} {version} {sha256}");
+    keys.lines()
+        .filter_map(from_hex)
+        .any(|key| verify_with(&key, message.as_bytes(), &signature))
+}
+
+/// Скачать exe релиза в `dir/update`, сверить SHA-256 и подпись. Путь к готовому файлу.
 pub fn download(release: &Release, dir: &Path) -> Result<PathBuf, String> {
     let folder = dir.join("update");
     let _ = std::fs::create_dir_all(&folder);
@@ -135,9 +208,22 @@ pub fn download(release: &Release, dir: &Path) -> Result<PathBuf, String> {
         .map(|text| String::from_utf8_lossy(&text).to_ascii_lowercase())
         .and_then(|t| t.split_whitespace().next().map(str::to_string))
         .ok_or("нет контрольной суммы")?;
-    if sha256(&part).as_deref() != Some(expected.as_str()) {
+    let actual = sha256(&part);
+    if actual.as_deref() != Some(expected.as_str()) {
         let _ = std::fs::remove_file(&part);
         return Err("контрольная сумма не совпала".into());
+    }
+    // без подписи ключом релизов не ставим, даже если сумма сошлась
+    let signature = release
+        .sig
+        .as_ref()
+        .and_then(|url| curl(&["--max-filesize", "1024", "--", url]))
+        .map(|text| String::from_utf8_lossy(&text).trim().to_ascii_lowercase());
+    let valid =
+        signature.is_some_and(|sig| signed("vervalivo-update", &release.version, &expected, &sig));
+    if !valid {
+        let _ = std::fs::remove_file(&part);
+        return Err("нет подписи Vervalivo или она не совпала".into());
     }
     std::fs::rename(&part, &file).map_err(|e| e.to_string())?;
     Ok(file)
@@ -181,9 +267,15 @@ mod tests {
         let json = r#"{"tag_name":"v9.1.0","draft":false,"prerelease":false,"body":"Новое",
             "assets":[{"name":"Vervalivo-Setup-9.1.0.exe","browser_download_url":"https://github.com/o/r/releases/download/v9.1.0/Vervalivo-Setup-9.1.0.exe"},
                       {"name":"Vervalivo-9.1.0.exe","browser_download_url":"https://github.com/o/r/releases/download/v9.1.0/Vervalivo-9.1.0.exe"},
-                      {"name":"Vervalivo-9.1.0.exe.sha256","browser_download_url":"https://github.com/o/r/releases/download/v9.1.0/Vervalivo-9.1.0.exe.sha256"}]}"#;
+                      {"name":"Vervalivo-9.1.0.exe.sha256","browser_download_url":"https://github.com/o/r/releases/download/v9.1.0/Vervalivo-9.1.0.exe.sha256"},
+                      {"name":"Vervalivo-9.1.0.exe.sig","browser_download_url":"https://github.com/o/r/releases/download/v9.1.0/Vervalivo-9.1.0.exe.sig"}]}"#;
         let r = parse(json).unwrap();
         assert_eq!(r.version, "9.1.0");
+        assert!(r
+            .sig
+            .as_deref()
+            .unwrap()
+            .ends_with("/Vervalivo-9.1.0.exe.sig"));
         assert!(r.exe.ends_with(".exe") && r.sha256.unwrap().ends_with(".sha256"));
         // установщик в том же релизе обновлением не берётся
         assert!(r.exe.ends_with("/Vervalivo-9.1.0.exe"), "{}", r.exe);
@@ -204,5 +296,61 @@ mod tests {
             "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn signatures() {
+        // подписано временным ключом CNG (ECDsaCng, как в scripts/release.ps1)
+        let key = "1322cab95eba370ea7a5110bf04b79e78b3e6600685dc0bbe89701cd76028536\
+                   e563ee8ea7ef8e2b3e6bdde6b243dc2b143398abed8f1effa757b0a8d0ca58ae";
+        let sig = "c0462c27d9cde44b28b626cd322ada769cca6b18b33c7fcc00a6d1a3482c0774\
+                   9e97e13b5b464c4794e54319a5320de20f622c91a6073f6bbed45b89bf4e2e20";
+        let hash = "ab".repeat(32);
+        let keys = format!("{}\n{key}", "00".repeat(64));
+        assert!(signed_by(&keys, "vervalivo-update", "9.1.0", &hash, sig));
+        // другая версия (откат), другой вид файла, другой файл, чужой ключ — нет
+        assert!(!signed_by(&keys, "vervalivo-update", "9.0.0", &hash, sig));
+        assert!(!signed_by(&keys, "vervalivo-setup", "9.1.0", &hash, sig));
+        assert!(!signed_by(
+            &keys,
+            "vervalivo-update",
+            "9.1.0",
+            &"ac".repeat(32),
+            sig
+        ));
+        assert!(!signed_by(
+            &"00".repeat(64),
+            "vervalivo-update",
+            "9.1.0",
+            &hash,
+            sig
+        ));
+        assert!(!signed_by(&keys, "vervalivo-update", "9.1.0", &hash, "zz"));
+        // вшитый ключ релизов на месте и разбирается
+        assert!(KEYS.lines().filter_map(from_hex).any(|k| k.len() == 64));
+    }
+
+    /// Подпись настоящим ключом релизов: `VERVALIVO_SIG` — подпись `vervalivo-update 0.0.1 <sha256 "abc">`,
+    /// сделанная так же, как в `scripts/release.ps1`.
+    #[test]
+    #[ignore]
+    fn release_key_signs() {
+        let sig = std::env::var("VERVALIVO_SIG").unwrap();
+        let abc = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+        assert!(signed("vervalivo-update", "0.0.1", abc, &sig));
+        assert!(!signed("vervalivo-update", "0.0.2", abc, &sig));
+    }
+
+    /// Собранный `scripts/release.ps1` exe этой версии подписан вшитым ключом:
+    /// `VERVALIVO_DIST` — путь к `dist\Vervalivo-<версия>.exe`.
+    #[test]
+    #[ignore]
+    fn dist_exe_is_signed() {
+        let exe = PathBuf::from(std::env::var("VERVALIVO_DIST").unwrap());
+        let sig = std::fs::read_to_string(exe.with_extension("exe.sig")).unwrap();
+        let hash = sha256(&exe).unwrap();
+        let version = env!("CARGO_PKG_VERSION");
+        assert!(signed("vervalivo-update", version, &hash, &sig));
+        assert!(!signed("vervalivo-setup", version, &hash, &sig));
     }
 }

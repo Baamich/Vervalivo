@@ -90,6 +90,7 @@ pub fn allowed(page: &str, cmd: &str) -> bool {
             "passwords",
             "passwordRemove",
             "passwordReveal",
+            "passwordCopy",
             "passwordsImport",
         ],
         "settings" => &[

@@ -1,7 +1,7 @@
 # Release build for a GitHub release of Baamich/Vervalivo:
 #   dist\Vervalivo-<version>.exe        the browser (self-update downloads this one)
 #   dist\Vervalivo-Setup-<version>.exe  installer: setup stub + the browser appended
-#   and a .sha256 next to each.
+#   and a .sha256 and a .sig (release key signature) next to each.
 # Run from the project folder: powershell -ExecutionPolicy Bypass -File scripts\release.ps1
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
@@ -29,9 +29,27 @@ function Write-Sha($file) {
   Write-Host "$name  $hash"
 }
 
+# signature with the release key (scripts\release-key.ps1) over "<kind> <version> <sha256>",
+# so a signed file of one kind or version cannot pass for another; vervalivo.exe checks it
+$keyName = "Vervalivo Release P256"
+if (-not [System.Security.Cryptography.CngKey]::Exists($keyName)) { throw "no release key: run scripts\release-key.ps1" }
+function Write-Sig($file, $kind) {
+  $hash = (Get-FileHash $file -Algorithm SHA256).Hash.ToLower()
+  $msg = [Text.Encoding]::UTF8.GetBytes("$kind $version $hash")
+  $key = [System.Security.Cryptography.CngKey]::Open($keyName)
+  $ecdsa = New-Object System.Security.Cryptography.ECDsaCng($key)
+  $ecdsa.HashAlgorithm = [System.Security.Cryptography.CngAlgorithm]::Sha256
+  $sig = $ecdsa.SignData($msg)
+  $ecdsa.Dispose()
+  $key.Dispose()
+  Set-Content -Path "$file.sig" -Value (-join ($sig | ForEach-Object { $_.ToString("x2") })) -Encoding ascii -NoNewline
+  Write-Host "$(Split-Path -Leaf $file).sig"
+}
+
 $exe = Join-Path $dist "Vervalivo-$version.exe"
 Copy-Item "target\release\vervalivo.exe" $exe -Force
 Write-Sha $exe
+Write-Sig $exe "vervalivo-update"
 
 # installer: [stub][browser][browser length, 8 bytes LE][VRVLPAYL]
 $stub = [IO.File]::ReadAllBytes((Join-Path $root "target\release\vervalivo-setup.exe"))
@@ -47,5 +65,6 @@ try {
   $out.Write($magic, 0, 8)
 } finally { $out.Close() }
 Write-Sha $setup
+Write-Sig $setup "vervalivo-setup"
 
-Write-Host "Upload all four files from dist\ to a GitHub release tagged v$version (notes: docs\CHANGELOG.md)."
+Write-Host "Upload all six files from dist\ to a GitHub release tagged v$version (notes: docs\CHANGELOG.md)."

@@ -68,6 +68,12 @@ pub struct Settings {
     /// Представляться Chrome и в расширениях (`--user-agent`): вкладки WebView2 и так видят Chrome,
     /// а расширения — Edge, и сайты расширений строят страницы «для Edge». Действует после перезапуска.
     pub site_chrome: bool,
+    /// Microsoft SmartScreen: адреса страниц и загрузок проверяет Microsoft (встроено в WebView2).
+    pub smart_screen: bool,
+    /// Раз за запуск спрашивать GitHub о новой версии Vervalivo (кнопка «Проверить» — всегда).
+    pub auto_update: bool,
+    /// Раз за запуск спрашивать магазин Chrome о новых версиях расширений.
+    pub ext_updates: bool,
 }
 
 impl Default for Settings {
@@ -93,6 +99,9 @@ impl Default for Settings {
             theme_dark: crate::themes::DARK_DEFAULT.into(),
             fps60: true,
             site_chrome: true,
+            smart_screen: true,
+            auto_update: true,
+            ext_updates: true,
         }
     }
 }
@@ -154,6 +163,9 @@ impl Settings {
             "themeDark": self.theme_dark,
             "fps60": self.fps60,
             "siteChrome": self.site_chrome,
+            "smartScreen": self.smart_screen,
+            "autoUpdate": self.auto_update,
+            "extUpdates": self.ext_updates,
         })
     }
 
@@ -193,6 +205,15 @@ impl Settings {
         }
         if let Some(c) = v["siteChrome"].as_bool() {
             self.site_chrome = c;
+        }
+        if let Some(on) = v["smartScreen"].as_bool() {
+            self.smart_screen = on;
+        }
+        if let Some(on) = v["autoUpdate"].as_bool() {
+            self.auto_update = on;
+        }
+        if let Some(on) = v["extUpdates"].as_bool() {
+            self.ext_updates = on;
         }
         if let Some(l) = v["lang"].as_str() {
             if matches!(l, "auto" | "ru" | "en") {
@@ -333,6 +354,11 @@ mod tests {
     fn fps60_is_on_by_default_and_saved() {
         let mut s = Settings::default();
         assert!(s.fps60 && s.site_chrome);
+        // сеть: всё включено, пока не выключат; чужие значения не принимаются
+        assert!(s.smart_screen && s.auto_update && s.ext_updates);
+        s.apply(&json!({ "smartScreen": false, "autoUpdate": "no", "extUpdates": false }));
+        assert!(!s.smart_screen && s.auto_update && !s.ext_updates);
+        assert_eq!(s.to_value()["smartScreen"], false);
         s.apply(&json!({ "siteChrome": false }));
         assert!(!s.site_chrome);
         assert_eq!(

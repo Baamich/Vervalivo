@@ -142,10 +142,13 @@ pub fn load(view: &ICoreWebView2, dir: &Path, queue: &Rc<Queue>) {
             let hidden = p
                 .file_name()
                 .is_some_and(|n| n.to_string_lossy().starts_with('.'));
+            let name = p.file_name().map(|n| n.to_string_lossy().into_owned());
             if hidden
-                && p.file_name()
-                    .is_some_and(|n| n.to_string_lossy().starts_with(".removed-"))
+                && name
+                    .as_deref()
+                    .is_some_and(|n| n.starts_with(".removed-") || n == crate::store::PENDING)
             {
+                // скачанное, но не подтверждённое в прошлый раз (окно закрыли) — тоже прочь
                 // удалённое в прошлый раз, что не стёрлось сразу (файлы были заняты)
                 let _ = std::fs::remove_dir_all(p);
             }

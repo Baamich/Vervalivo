@@ -237,7 +237,7 @@
   .marks::before, .marks::after { content: ""; position: absolute; top: 0; width: 30px; height: 13px; pointer-events: none; }
   .marks::before { left: -30px; background: radial-gradient(30px 13px at 0 100%, transparent 97%, var(--sky-2) 100%); }
   .marks::after { right: -30px; background: radial-gradient(30px 13px at 100% 100%, transparent 97%, var(--sky-2) 100%); }
-  #menu, #tabmenu, #findbar, #ask, #pwask, #pwpick, #bmcard, #suggest, #zoomBubble { z-index: 20; }
+  #menu, #tabmenu, #findbar, #ask, #pwask, #pwpick, #extask, #bmcard, #suggest, #zoomBubble { z-index: 20; }
   body.private .marks { background: #1d1838; }
   body.private .marks::before { background: radial-gradient(30px 13px at 0 100%, transparent 97%, #1d1838 100%); }
   body.private .marks::after { background: radial-gradient(30px 13px at 100% 100%, transparent 97%, #1d1838 100%); }
@@ -321,7 +321,7 @@
   .askButtons { display: flex; justify-content: flex-end; gap: 8px; }
   #askNever { margin-right: auto; color: var(--dim); }
   .askButtons button { height: 30px; padding: 0 14px; border: 1px solid var(--line); border-radius: 8px; font: 13px "Segoe UI", sans-serif; }
-  #askAllow, #pwYes, #bmDone { border-color: var(--dawn); color: var(--dawn); }
+  #askAllow, #pwYes, #extYes, #bmDone { border-color: var(--dawn); color: var(--dawn); }
   /* карточка закладки под звездой */
   #bmcard {
     position: absolute; width: 320px; padding: 14px 16px 12px; outline: none;
@@ -341,7 +341,19 @@
     position: absolute; width: 340px; padding: 14px 16px 12px;
     background: var(--sky-2); border: 1px solid var(--line); border-radius: 10px;
   }
-  #pwask[hidden], #pwpick[hidden] { display: none; }
+  #pwask[hidden], #pwpick[hidden], #extask[hidden] { display: none; }
+  #extask {
+    position: absolute; width: 380px; padding: 14px 16px 12px;
+    background: var(--sky-2); border: 1px solid var(--line); border-radius: 10px;
+  }
+  #extWho { font: 600 14px Bahnschrift, "Segoe UI", sans-serif; overflow-wrap: anywhere; }
+  #extRisk { color: #ff6b6b; font-weight: 600; margin-top: 6px; }
+  #extRisk[hidden] { display: none; }
+  #extCan { color: var(--dim); margin: 8px 0 4px; }
+  #extList { margin: 0 0 12px; padding-left: 18px; }
+  #extList li { margin: 3px 0; overflow-wrap: anywhere; }
+  #extList li.all { color: #ff6b6b; }
+  #extList .hint { display: block; color: var(--dim); font-size: 11px; margin-top: 2px; }
   #pwWho { font: 600 14px Bahnschrift, "Segoe UI", sans-serif; overflow-wrap: anywhere; padding-right: 22px; }
   #pwUser { color: var(--dim); margin: 6px 0 12px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   #pwClose { position: absolute; right: 8px; top: 8px; width: 24px; height: 24px; }
@@ -352,6 +364,7 @@
   }
   #pwpick .head { color: var(--dim); font-size: 11px; padding: 4px 12px 2px; }
   #pwpick .item svg { width: 14px; height: 14px; color: var(--dim); flex: none; }
+  #pwpick .item span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   #address:focus { border-color: var(--dawn); }
   /* светлая тема — последней: перебивает и цвета, заданные выше напрямую */
   @media (prefers-color-scheme: light) {
@@ -452,6 +465,13 @@
   <button id="pwClose"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
 </div>
 <div id="pwpick" hidden></div>
+<div id="extask" hidden>
+  <div id="extWho"></div>
+  <div id="extRisk"></div>
+  <div id="extCan"></div>
+  <ul id="extList"></ul>
+  <div class="askButtons"><button id="extNo"></button><button id="extYes"></button></div>
+</div>
 <div id="bmcard" tabindex="-1" hidden>
   <div id="bmHead"></div>
   <label for="bmTitle" id="bmTitleLabel"></label>
@@ -549,6 +569,7 @@
       pwNever: "Никогда для сайта",
       pwNoName: "без имени",
       pwHead: "Пароли Vervalivo",
+      pwHeadFor: "Пароли Vervalivo для {o}",
       downloads: "Загрузки (Ctrl+J)",
       dlPause: "Пауза",
       dlResume: "Продолжить",
@@ -619,6 +640,36 @@
       installing: "Устанавливается…",
       installed: "Установлено",
       installFail: "Не установилось",
+      extAskTitle: "Установить «{n}»?",
+      extRisky: "Повышенный риск",
+      extCan: "Сможет:",
+      extNothing: "Особых разрешений не просит.",
+      extInstall: "Установить",
+      extCancel: "Отмена",
+      perm_ext_all: "Читать и менять все данные на всех сайтах",
+      perm_ext_allHint: "Такой доступ нужен блокировщикам рекламы и менеджерам паролей, остальным — редко. Ставьте, только если доверяете автору.",
+      perm_ext_sites: "Читать и менять данные на сайтах: {s}",
+      perm_ext_more: "и ещё {n}",
+      perm_ext_files: "файлы на компьютере",
+      perm_ext_debugger: "Полностью управлять страницами через отладчик",
+      perm_ext_proxy: "Пускать весь ваш трафик через свой прокси-сервер",
+      perm_ext_native: "Связываться с программами на компьютере",
+      perm_ext_management: "Управлять другими расширениями",
+      perm_ext_history: "Читать и менять историю посещений",
+      perm_ext_tabs: "Видеть, какие сайты открыты во вкладках",
+      perm_ext_bookmarks: "Читать и менять закладки",
+      perm_ext_downloads: "Управлять загрузками",
+      perm_ext_clipRead: "Читать то, что вы копируете",
+      perm_ext_clipWrite: "Менять содержимое буфера обмена",
+      perm_ext_requests: "Блокировать и менять запросы сайтов",
+      perm_ext_privacy: "Менять настройки конфиденциальности",
+      perm_ext_contentSettings: "Менять разрешения сайтов (камера, микрофон, JavaScript)",
+      perm_ext_geo: "Знать ваше местоположение",
+      perm_ext_notifications: "Показывать уведомления",
+      perm_ext_topSites: "Видеть часто посещаемые сайты",
+      perm_ext_capture: "Записывать экран или вкладку",
+      perm_ext_pageCapture: "Сохранять страницы целиком",
+      perm_ext_identity: "Узнавать ваш аккаунт Google",
       findPrev: "Предыдущее (Shift+Enter)",
       findNext: "Следующее (Enter)",
       findClose: "Закрыть (Esc)",
@@ -691,6 +742,7 @@
       pwNever: "Never for this site",
       pwNoName: "no username",
       pwHead: "Vervalivo passwords",
+      pwHeadFor: "Vervalivo passwords for {o}",
       downloads: "Downloads (Ctrl+J)",
       dlPause: "Pause",
       dlResume: "Resume",
@@ -761,6 +813,36 @@
       installing: "Installing…",
       installed: "Installed",
       installFail: "Install failed",
+      extAskTitle: "Install \u201c{n}\u201d?",
+      extRisky: "Higher risk",
+      extCan: "It will be able to:",
+      extNothing: "It asks for no special permissions.",
+      extInstall: "Install",
+      extCancel: "Cancel",
+      perm_ext_all: "Read and change all your data on all websites",
+      perm_ext_allHint: "Ad blockers and password managers need this, most others rarely do. Install only if you trust the author.",
+      perm_ext_sites: "Read and change your data on: {s}",
+      perm_ext_more: "and {n} more",
+      perm_ext_files: "files on your computer",
+      perm_ext_debugger: "Fully control pages through the debugger",
+      perm_ext_proxy: "Route all your traffic through its proxy server",
+      perm_ext_native: "Talk to programs on your computer",
+      perm_ext_management: "Manage your other extensions",
+      perm_ext_history: "Read and change your browsing history",
+      perm_ext_tabs: "See which sites are open in your tabs",
+      perm_ext_bookmarks: "Read and change your bookmarks",
+      perm_ext_downloads: "Manage your downloads",
+      perm_ext_clipRead: "Read what you copy",
+      perm_ext_clipWrite: "Change what is on the clipboard",
+      perm_ext_requests: "Block and change site requests",
+      perm_ext_privacy: "Change privacy settings",
+      perm_ext_contentSettings: "Change site permissions (camera, microphone, JavaScript)",
+      perm_ext_geo: "Know your location",
+      perm_ext_notifications: "Show notifications",
+      perm_ext_topSites: "See your most visited sites",
+      perm_ext_capture: "Record the screen or a tab",
+      perm_ext_pageCapture: "Save whole pages",
+      perm_ext_identity: "Know your Google account",
       findPrev: "Previous (Shift+Enter)",
       findNext: "Next (Enter)",
       findClose: "Close (Esc)",
@@ -1211,11 +1293,50 @@
   $("pwNever").onclick = () => send({ cmd: "pwSave", action: "never" });
   $("pwClose").onclick = () => send({ cmd: "pwSave", action: "dismiss" });
 
+  // ---------- расширение просит разрешения: ставим только после «Установить» ----------
+  const extAskEl = $("extask");
+  let extKey = "";
+  function renderExtAsk() {
+    const a = state.extAsk;
+    const key = a ? a.id + "|" + lang : "";
+    if (key === extKey) return;
+    extKey = key;
+    if (!a) { if (!extAskEl.hidden) { extAskEl.hidden = true; overlays(); } return; }
+    $("extWho").textContent = t("extAskTitle").replace("{n}", a.name || a.id);
+    $("extRisk").textContent = t("extRisky");
+    $("extRisk").hidden = !a.risky;
+    const lines = [];
+    const line = (text, hint, cls) => {
+      const li = document.createElement("li");
+      li.textContent = text;
+      if (cls) li.className = cls;
+      if (hint) li.append(Object.assign(document.createElement("span"), { className: "hint", textContent: hint }));
+      lines.push(li);
+    };
+    if (a.allSites) line(t("perm_ext_all"), t("perm_ext_allHint"), "all");
+    else if (a.sites.length) {
+      const names = a.sites.map((s) => s === "file" ? t("perm_ext_files") : s).join(", ");
+      line(t("perm_ext_sites").replace("{s}", names + (a.more ? " " + t("perm_ext_more").replace("{n}", a.more) : "")));
+    }
+    for (const k of a.apis) line(t("perm_ext_" + k));
+    $("extCan").textContent = t(lines.length ? "extCan" : "extNothing");
+    $("extList").replaceChildren(...lines);
+    $("extNo").textContent = t("extCancel");
+    $("extYes").textContent = t("extInstall");
+    extAskEl.hidden = false;
+    const r = $("install").hidden ? address.getBoundingClientRect() : $("install").getBoundingClientRect();
+    extAskEl.style.left = Math.max(8, Math.min(r.right - extAskEl.offsetWidth, innerWidth - extAskEl.offsetWidth - 8)) + "px";
+    extAskEl.style.top = (document.querySelector(".bar").getBoundingClientRect().bottom + 4) + "px";
+    overlays();
+  }
+  $("extYes").onclick = () => send({ cmd: "extAsk", install: true });
+  $("extNo").onclick = () => send({ cmd: "extAsk", install: false });
+
   function renderPwPick(p) {
     if (!p) { if (!pwPickEl.hidden) { pwPickEl.hidden = true; overlays(); } return; }
     const head = document.createElement("div");
     head.className = "head";
-    head.textContent = t("pwHead");
+    head.textContent = p.host ? t("pwHeadFor").replace("{o}", p.host) : t("pwHead");
     pwPickEl.replaceChildren(head, ...p.accounts.map((a) => {
       const row = menuItem(a.username || t("pwNoName"), () => {});
       row.insertAdjacentHTML("afterbegin", KEY);
@@ -1230,7 +1351,11 @@
     pwPickEl.hidden = false;
     pwPickEl.style.minWidth = Math.max(220, p.w) + "px";
     pwPickEl.style.left = Math.max(4, Math.min(p.x, innerWidth - pwPickEl.offsetWidth - 4)) + "px";
-    pwPickEl.style.top = (p.y + 2) + "px";
+    // над полем, чтобы не закрывать то, что под ним (кнопку, «забыли пароль?»); не влезает
+    // между строкой адреса и полем — под полем
+    const room = p.pageTop + 4;
+    const above = p.top - pwPickEl.offsetHeight - 4;
+    pwPickEl.style.top = (above >= room ? above : p.bottom + 4) + "px";
     overlays();
   }
 
@@ -1393,6 +1518,8 @@
   }
 
   function openDownloads() {
+    // список открыли — пусть браузер перепроверит идущие загрузки
+    send({ cmd: "dlRefresh" });
     if (!tabMenuEl.hidden && tabMenuEl.dataset.downloads) { closeTabMenu(); return; }
     $("dl").classList.remove("ok", "bad");
     renderDownloads();
@@ -1572,6 +1699,7 @@
     showSite();
     renderAsk();
     renderPwOffer();
+    renderExtAsk();
     showDownloads();
     $("star").classList.toggle("on", !!state.bookmarked);
     $("star").title = t(state.bookmarked ? "unbookmark" : "bookmark");
@@ -1584,7 +1712,7 @@
     if (!suggestEl.hidden) return;
     const top = document.querySelector(".bar").getBoundingClientRect().bottom;
     const base = marksEl.hidden ? top : marksEl.getBoundingClientRect().bottom;
-    const els = [menuEl, findEl, askEl, tabMenuEl, $("extmenu"), pwAskEl, pwPickEl, bmEl, $("zoomBubble")].filter((e) => !e.hidden);
+    const els = [menuEl, findEl, askEl, tabMenuEl, $("extmenu"), pwAskEl, pwPickEl, $("extask"), bmEl, $("zoomBubble")].filter((e) => !e.hidden);
     if (!els.length) { send({ cmd: "panelExtra", px: 0 }); return; }
     let bottom = 0;
     const rects = els.map((e) => {
@@ -2079,7 +2207,7 @@
       const inst = $("install");
       delete inst.dataset.busy;
       inst.disabled = msg.installed.ok;
-      inst.textContent = t(msg.installed.ok ? "installed" : "installFail");
+      inst.textContent = t(msg.installed.ok ? "installed" : msg.installed.cancelled ? "install" : "installFail");
     }
     if (msg.find) $("findCount").textContent = msg.find.count ? msg.find.index + "/" + msg.find.count : (findText.value ? "0/0" : "");
     if (msg.tabs) {

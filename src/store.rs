@@ -174,9 +174,171 @@ fn missing_key(dir: &Path) -> bool {
     !dir.join(NO_KEY).exists() && manifest_of(dir).is_some_and(|m| m.get("key").is_none())
 }
 
-/// Скачать и распаковать. `Ok(папка)` — можно ставить.
+/// Скачанное, но ещё не подтверждённое человеком: `Extensions/.pending/<id>`. Точка в начале —
+/// загрузка расширений такие папки не берёт, при запуске остатки стираются.
+pub const PENDING: &str = ".pending";
+
+/// Скачать и распаковать в `.pending`. `Ok(папка)` — показать разрешения и ждать «Установить».
 pub fn install(id: &str, browser_version: &str, extensions: &Path) -> Result<PathBuf, String> {
-    install_to(id, browser_version, &extensions.join(id))
+    install_to(id, browser_version, &extensions.join(PENDING).join(id))
+}
+
+/// Человек согласился: из `.pending` на место. Папка для WebView2.
+pub fn commit(extensions: &Path, id: &str) -> Result<PathBuf, String> {
+    if !is_id(id) {
+        return Err("не тот id".into());
+    }
+    let from = extensions.join(PENDING).join(id);
+    let to = extensions.join(id);
+    let _ = std::fs::remove_dir_all(&to);
+    std::fs::rename(&from, &to).map_err(|e| e.to_string())?;
+    Ok(to)
+}
+
+/// Человек отказался: скачанное стереть.
+pub fn discard(extensions: &Path, id: &str) {
+    if is_id(id) {
+        let _ = std::fs::remove_dir_all(extensions.join(PENDING).join(id));
+    }
+}
+
+/// Что расширение просит: доступ к сайтам и возможности с предупреждением (как у Chrome).
+#[derive(Debug, Default, PartialEq)]
+pub struct Perms {
+    pub name: String,
+    /// Все сайты (`<all_urls>`, `*://*/*` …).
+    pub all_sites: bool,
+    /// Отдельные сайты, без повторов.
+    pub sites: Vec<String>,
+    /// Ключи словаря панели (`perm_ext_<ключ>`), по порядку списка ниже.
+    pub apis: Vec<&'static str>,
+    /// Повышенный риск: все сайты, прокси, отладчик, свои программы, управление расширениями.
+    pub risky: bool,
+}
+
+/// Возможности, о которых предупреждаем, и чем они опасны: ключ словаря и риск.
+const WARN: [(&[&str], &str, bool); 19] = [
+    (&["debugger"], "debugger", true),
+    (&["proxy"], "proxy", true),
+    (&["nativeMessaging"], "native", true),
+    (&["management"], "management", true),
+    (&["history"], "history", false),
+    (&["tabs", "webNavigation"], "tabs", false),
+    (&["bookmarks"], "bookmarks", false),
+    (&["downloads"], "downloads", false),
+    (&["clipboardRead"], "clipRead", false),
+    (&["clipboardWrite"], "clipWrite", false),
+    (
+        &[
+            "webRequest",
+            "webRequestBlocking",
+            "declarativeNetRequest",
+            "declarativeNetRequestWithHostAccess",
+        ],
+        "requests",
+        false,
+    ),
+    (&["privacy"], "privacy", false),
+    (&["contentSettings"], "contentSettings", false),
+    (&["geolocation"], "geo", false),
+    (&["notifications"], "notifications", false),
+    (&["topSites"], "topSites", false),
+    (&["tabCapture", "desktopCapture"], "capture", false),
+    (&["pageCapture"], "pageCapture", false),
+    (&["identity"], "identity", false),
+];
+
+/// Сайт из шаблона адресов (`https://*.example.com/*`) или `None`, если это не шаблон.
+/// `Some("*")` — все сайты.
+fn pattern_host(pattern: &str) -> Option<String> {
+    if pattern == "<all_urls>" {
+        return Some("*".into());
+    }
+    let (scheme, rest) = pattern.split_once("://")?;
+    if !matches!(
+        scheme,
+        "*" | "http" | "https" | "ws" | "wss" | "file" | "ftp"
+    ) {
+        return None;
+    }
+    if scheme == "file" {
+        return Some("file".into());
+    }
+    let host = rest.split('/').next()?.split(':').next()?;
+    if host.is_empty() {
+        return None;
+    }
+    if host == "*" {
+        return Some("*".into());
+    }
+    Some(host.trim_start_matches("*.").to_ascii_lowercase())
+}
+
+/// Разрешения из manifest.json: MV3 `host_permissions`, MV2 — сайты прямо в `permissions`,
+/// и сайты скриптов на страницах (`content_scripts[].matches`). Необязательные (`optional_*`)
+/// расширение спросит само, позже.
+pub fn permissions(manifest: &serde_json::Value) -> Perms {
+    let strings = |v: &serde_json::Value| -> Vec<String> {
+        v.as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|x| x.as_str().map(str::to_string))
+            .collect()
+    };
+    let asked = strings(&manifest["permissions"]);
+    let mut patterns = strings(&manifest["host_permissions"]);
+    patterns.extend(asked.iter().cloned());
+    for script in manifest["content_scripts"].as_array().into_iter().flatten() {
+        patterns.extend(strings(&script["matches"]));
+    }
+    let mut perms = Perms::default();
+    for host in patterns.iter().filter_map(|p| pattern_host(p)) {
+        if host == "*" {
+            perms.all_sites = true;
+        } else if !perms.sites.contains(&host) {
+            perms.sites.push(host);
+        }
+    }
+    for (names, key, risky) in WARN {
+        if names.iter().any(|n| asked.iter().any(|a| a == n)) {
+            perms.apis.push(key);
+            perms.risky |= risky;
+        }
+    }
+    perms.risky |= perms.all_sites;
+    perms
+}
+
+/// Разрешения и имя распакованного расширения (имя `__MSG_…__` — из `_locales`).
+pub fn describe_folder(dir: &Path) -> Option<Perms> {
+    let read = |p: PathBuf| -> Option<serde_json::Value> {
+        let text = std::fs::read_to_string(p).ok()?;
+        serde_json::from_str(text.trim_start_matches('\u{feff}')).ok()
+    };
+    let manifest = read(dir.join("manifest.json"))?;
+    let mut perms = permissions(&manifest);
+    let raw = manifest["name"].as_str().unwrap_or_default();
+    perms.name = match raw
+        .strip_prefix("__MSG_")
+        .and_then(|r| r.strip_suffix("__"))
+    {
+        Some(key) => {
+            let locale = manifest["default_locale"].as_str().unwrap_or("en");
+            let safe = !locale.contains(['/', '\\', '.']);
+            safe.then(|| read(dir.join("_locales").join(locale).join("messages.json")))
+                .flatten()
+                .and_then(|m| {
+                    m.as_object()?
+                        .iter()
+                        .find(|(k, _)| k.eq_ignore_ascii_case(key))
+                        .and_then(|(_, v)| v["message"].as_str().map(str::to_string))
+                })
+                .unwrap_or_else(|| raw.to_string())
+        }
+        None => raw.to_string(),
+    };
+    perms.name = perms.name.chars().take(80).collect();
+    Some(perms)
 }
 
 /// Папка обновлений: качаем сюда, на место встают при следующем запуске (файлы работающего
@@ -362,6 +524,79 @@ fn install_to(id: &str, browser_version: &str, target: &Path) -> Result<PathBuf,
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn what_an_extension_asks_for() {
+        // блокировщик MV3: все сайты, запросы, вкладки
+        let p = permissions(&json!({
+            "permissions": ["declarativeNetRequest", "storage", "tabs", "activeTab"],
+            "host_permissions": ["<all_urls>"],
+        }));
+        assert!(p.all_sites && p.risky);
+        assert_eq!(p.apis, ["tabs", "requests"]);
+        // MV2: сайты прямо в permissions, скрипты на своих сайтах
+        let p = permissions(&json!({
+            "permissions": ["https://*.twitch.tv/*", "storage"],
+            "content_scripts": [{ "matches": ["https://www.youtube.com/*", "https://*.twitch.tv/*"] }],
+        }));
+        assert!(!p.all_sites && !p.risky);
+        assert_eq!(p.sites, ["twitch.tv", "www.youtube.com"]);
+        assert!(p.apis.is_empty());
+        // *://*/* — тоже все сайты; прокси и свои программы — риск
+        let p = permissions(&json!({
+            "permissions": ["proxy"],
+            "content_scripts": [{ "matches": ["*://*/*"] }],
+        }));
+        assert!(p.all_sites && p.risky);
+        assert_eq!(p.apis, ["proxy"]);
+        assert!(permissions(&json!({ "permissions": ["nativeMessaging"] })).risky);
+        // необязательные и мусор не считаем
+        let p = permissions(&json!({
+            "optional_host_permissions": ["<all_urls>"],
+            "permissions": ["not a pattern", 5],
+        }));
+        assert_eq!(p, Perms::default());
+    }
+
+    #[test]
+    fn pending_until_the_person_agrees() {
+        let ext = std::env::temp_dir().join(format!("vervalivo-pending-{}", std::process::id()));
+        let id = "a".repeat(32);
+        let pending = ext.join(PENDING).join(&id);
+        std::fs::create_dir_all(&pending).unwrap();
+        std::fs::write(pending.join("manifest.json"), "{}").unwrap();
+        // «Установить» — папка на месте, из `.pending` ушла
+        let placed = commit(&ext, &id).unwrap();
+        assert!(placed.join("manifest.json").is_file() && !pending.exists());
+        // «Отмена» — скачанное стёрто, установленное не тронуто
+        std::fs::create_dir_all(&pending).unwrap();
+        discard(&ext, &id);
+        assert!(!pending.exists() && placed.exists());
+        // чужое имя папки не принимаем
+        assert!(commit(&ext, "../x").is_err());
+        let _ = std::fs::remove_dir_all(&ext);
+    }
+
+    #[test]
+    fn extension_name_from_locales() {
+        let dir = std::env::temp_dir().join(format!("vervalivo-perm-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(dir.join("_locales").join("en"));
+        std::fs::write(
+            dir.join("manifest.json"),
+            "\u{feff}{\"name\": \"__MSG_appName__\", \"default_locale\": \"en\", \"permissions\": [\"history\"]}",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("_locales").join("en").join("messages.json"),
+            r#"{"APPNAME": {"message": "Video Downloader"}}"#,
+        )
+        .unwrap();
+        let p = describe_folder(&dir).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(p.name, "Video Downloader");
+        assert_eq!(p.apis, ["history"]);
+    }
 
     /// protobuf: поле с длиной.
     fn field(number: u8, body: &[u8]) -> Vec<u8> {

@@ -3,6 +3,7 @@
 mod address;
 mod bookmarks;
 mod browser;
+mod clip;
 mod cover;
 mod default;
 mod downloads;
@@ -90,6 +91,8 @@ fn run() -> Result<(), String> {
     if single::forward(&root, &targets) {
         return Ok(());
     }
+    // мы единственный экземпляр, но WebView2 прошлого запуска может ещё закрываться
+    single::wait_webview(&root.join("Profile"));
     let data_dir = root.join("Profile").to_string_lossy().into_owned();
     let restore = session::load(&root).unwrap_or_default();
     session::backup(&root, &restore);
@@ -447,6 +450,20 @@ extern "system" fn window_proc(window: HWND, msg: u32, wparam: WPARAM, lparam: L
                 let _ = KillTimer(Some(window), browser::STUCK_TIMER);
             }
             push(Event::StuckCheck);
+            LRESULT(0)
+        }
+        WM_TIMER if wparam.0 == browser::CLIP_TIMER => {
+            unsafe {
+                let _ = KillTimer(Some(window), browser::CLIP_TIMER);
+            }
+            push(Event::ClearClipboard);
+            LRESULT(0)
+        }
+        WM_TIMER if wparam.0 == browser::MIXER_TIMER => {
+            unsafe {
+                let _ = KillTimer(Some(window), browser::MIXER_TIMER);
+            }
+            push(Event::NameAudio);
             LRESULT(0)
         }
         WM_TIMER if wparam.0 == browser::ADOPT_TIMER => {

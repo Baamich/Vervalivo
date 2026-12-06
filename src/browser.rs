@@ -117,6 +117,11 @@ fn memory_load() -> Option<u32> {
 
 /// Проверка повисшей первой загрузки новой страницы.
 pub const STUCK_TIMER: usize = 8;
+/// Ещё раз подписать звук в микшере: сессия звука иногда появляется позже, чем вкладка
+/// сообщила о звуке.
+pub const MIXER_TIMER: usize = 9;
+/// Стереть скопированный пароль из буфера обмена.
+pub const CLIP_TIMER: usize = 10;
 /// Через сколько смотреть, не повисла ли первая загрузка (сайт так и не ответил).
 const STUCK_AFTER: Duration = Duration::from_secs(12);
 /// Через сколько смотреть, началась ли она вообще.
@@ -252,6 +257,10 @@ pub enum Event {
     TargetCreated(String),
     /// Пора проверить новые страницы: не повисла ли первая загрузка.
     StuckCheck,
+    /// Пора ещё раз подписать сессии звука в микшере.
+    NameAudio,
+    /// Пора стереть скопированный пароль из буфера обмена.
+    ClearClipboard,
     /// У цели появился адрес (`Target.targetInfoChanged`).
     TargetUrl(String),
     Adopt,
@@ -368,6 +377,9 @@ struct Tab {
     group: Option<u32>,
     /// Последняя ошибка загрузки: адрес и код (для повтора с тем же текстом).
     last_error: Option<(String, COREWEBVIEW2_WEB_ERROR_STATUS)>,
+    /// Спящую страницу заменили новой (переход из спящей вкладки): «Назад» в начале
+    /// новой истории ведёт сюда.
+    back_to: Option<String>,
 }
 
 /// Группа вкладок: вкладки группы стоят подряд, группу можно свернуть.
@@ -457,6 +469,10 @@ pub struct Browser {
     pw_offer: Option<(u32, String, String, String)>,
     /// Когда подставили пароль: фокус, который вернётся странице, список снова не открывает.
     pw_filled: Option<Instant>,
+    /// Пароль в буфере обмена: номер содержимого буфера, когда его положили (стереть через 30 с).
+    clip_seq: Option<u32>,
+    /// Расширение скачано и ждёт «Установить»: окно, где спросили, id и что оно просит.
+    ext_ask: Option<(HWND, String, crate::store::Perms)>,
     /// Исходный код для вкладок `vervalivo://source`: id вкладки, адрес, текст (`None` — не вышло).
     sources: Vec<(u32, String, Option<String>)>,
     /// Обновления расширений за этот запуск уже проверяли.
@@ -613,10 +629,8 @@ const PASSWORD_SCRIPT: &str = r#"(() => {
   }, true);
   let target = null, open = false, skip = false;
   const close = () => { if (open) { open = false; post({ kind: "blur" }); } };
-  addEventListener("focusin", (e) => {
-    const el = e.target;
-    // фокус после нашей же подстановки — список снова не показываем
-    if (skip) { skip = false; return; }
+  // встали в поле входа — список учётных записей у поля (рисует панель, страница его не видит)
+  const offer = (el) => {
     if (!(el instanceof HTMLInputElement) || !shown(el)) { close(); return; }
     let pw = el.type === "password" ? el : null;
     if (!pw) { const p = passwordOf(el.form); if (p && userBefore(p) === el) pw = p; }
@@ -625,6 +639,18 @@ const PASSWORD_SCRIPT: &str = r#"(() => {
     const r = el.getBoundingClientRect();
     open = true;
     post({ kind: "focus", rect: [r.left, r.top, r.width, r.height] });
+  };
+  addEventListener("focusin", (e) => {
+    // фокус после нашей же подстановки — список снова не показываем
+    if (skip) { skip = false; return; }
+    offer(e.target);
+  }, true);
+  // человек печатает сам — список прочь; щелчок по полю — снова
+  addEventListener("input", (e) => {
+    if (open && e.isTrusted && target && (e.target === target.user || e.target === target.pw)) close();
+  }, true);
+  addEventListener("click", (e) => {
+    if (!open && e.isTrusted && e.target === document.activeElement) offer(e.target);
   }, true);
   addEventListener("pointerdown", (e) => { if (!target || (e.target !== target.user && e.target !== target.pw)) close(); }, true);
   addEventListener("scroll", close, true);
@@ -741,6 +767,8 @@ impl Browser {
             pw_user: None,
             pw_offer: None,
             pw_filled: None,
+            clip_seq: None,
+            ext_ask: None,
             sources: Vec::new(),
             ext_checked: false,
             started: Instant::now(),
@@ -1320,13 +1348,18 @@ impl Browser {
                         let _ = page.controller.ZoomFactor(&mut zoom);
                     }
                 }
+                // страница начинается под строкой адреса и правее левой колонки
                 let marks = if self.marks { MARKS_HEIGHT } else { 0 };
                 let top = (BAR_HEIGHT + marks) as f64;
+                let left = RAIL_WIDTH as f64;
                 let pick = serde_json::json!({ "pwPick": {
                     "tab": tab,
-                    "x": rect(0) * zoom,
-                    "y": top + (rect(1) + rect(3)) * zoom,
+                    "x": left + rect(0) * zoom,
+                    "pageTop": top,
+                    "top": top + rect(1) * zoom,
+                    "bottom": top + (rect(1) + rect(3)) * zoom,
                     "w": rect(2) * zoom,
+                    "host": crate::bookmarks::host_of(&origin).unwrap_or_default(),
                     "accounts": accounts,
                 }});
                 unsafe {
@@ -1443,6 +1476,9 @@ impl Browser {
             }
             if !unsafe { IsIconic(b.window).as_bool() } {
                 b.set_visible(!covered);
+                if !covered {
+                    b.repaint();
+                }
             }
         });
     }
@@ -1626,7 +1662,7 @@ impl Browser {
             }
             Event::Download(tab, args, deferral) => {
                 unsafe {
-                    if let Err(e) = self.downloads.start(&args, &self.queue, self.private) {
+                    if let Err(e) = self.downloads.start(&args, &self.queue, self.private, tab) {
                         eprintln!("[vervalivo] загрузка: {e}");
                     }
                     let _ = deferral.Complete();
@@ -1672,6 +1708,17 @@ impl Browser {
                 if self.window == window {
                     self.last_active = window;
                 }
+                // окно стало активным — его точно видно. Чужое окно поверх закрылось, а
+                // смена активного окна пришла раньше, чем оно ушло с экрана: страница и
+                // панель оставались спрятанными, окно — тёмным, пока его не потащишь
+                let key = window.0 as isize;
+                if self.window == window && self.covered.contains(&key) {
+                    self.covered.retain(|w| *w != key);
+                    if !unsafe { IsIconic(window).as_bool() } {
+                        self.set_visible(true);
+                    }
+                }
+                self.repaint();
             }
             Event::CloseWindow(window) => self.close_window(window),
             Event::PanelCrashed(_) => unsafe {
@@ -1816,17 +1863,29 @@ impl Browser {
                 }
             }
             Event::Installed((id, result)) => {
-                let ok = result.is_ok();
-                match result {
-                    Ok(dir) => crate::extensions::add_folder(&self.chrome_view, dir, &self.queue),
-                    Err(e) => eprintln!("[vervalivo] установка {id}: {e}"),
+                // скачано и распаковано в `.pending`: ставим только после «Установить» в
+                // карточке с разрешениями (страница магазина сама поставить не может)
+                let asked = result
+                    .map_err(|e| eprintln!("[vervalivo] установка {id}: {e}"))
+                    .ok()
+                    .and_then(|dir| crate::store::describe_folder(&dir));
+                match asked {
+                    Some(perms) => {
+                        if let Some((_, old, _)) = self.ext_ask.take() {
+                            if old != id {
+                                let dir = self.session_dir.join("Extensions");
+                                crate::store::discard(&dir, &old);
+                                self.installed_message(&old, false, true);
+                            }
+                        }
+                        self.ext_ask = Some((self.window, id, perms));
+                        self.each_window(|b| b.panel_dirty = true);
+                    }
+                    None => {
+                        crate::store::discard(&self.session_dir.join("Extensions"), &id);
+                        self.installed_message(&id, false, false);
+                    }
                 }
-                let json = serde_json::json!({ "installed": { "id": id, "ok": ok } }).to_string();
-                self.each_window(|b| unsafe {
-                    let _ = b
-                        .chrome_view
-                        .PostWebMessageAsJson(&HSTRING::from(json.as_str()));
-                });
             }
             Event::OwnTarget(id) => {
                 self.own_targets.insert(id);
@@ -1848,6 +1907,12 @@ impl Browser {
             }
             Event::Adopt => self.adopt_request(),
             Event::StuckCheck => self.check_stuck(),
+            Event::NameAudio => self.name_audio(),
+            Event::ClearClipboard => {
+                if let Some(seq) = self.clip_seq.take() {
+                    crate::clip::clear_if_unchanged(self.host, seq);
+                }
+            }
             Event::Targets(json) => self.adopt(&json),
             Event::FindChanged(id) => {
                 if id == self.active {
@@ -1963,6 +2028,7 @@ impl Browser {
             pinned: saved.pinned,
             group: None,
             last_error: None,
+            back_to: None,
         }
     }
 
@@ -2024,6 +2090,7 @@ impl Browser {
             pinned: false,
             group: None,
             last_error: None,
+            back_to: None,
         };
         let at = after.map_or(self.tabs.len(), |i| (i + 1).min(self.tabs.len()));
         self.tabs.insert(at, tab);
@@ -2072,6 +2139,7 @@ impl Browser {
 
     fn created(&mut self, id: u32, controller: Option<ICoreWebView2Controller>) {
         let theme = self.settings.theme.clone();
+        let smart_screen = self.settings.smart_screen;
         let background = self.background();
         let active = self.active;
         let zoom = self.settings.zoom_factor();
@@ -2100,7 +2168,7 @@ impl Browser {
         let result = unsafe {
             (|| -> WinResult<Page> {
                 let view = controller.CoreWebView2()?;
-                setup_page(&view)?;
+                setup_page(&view, smart_screen)?;
                 set_theme(&view, &theme);
                 if let Ok(c2) = controller.cast::<ICoreWebView2Controller2>() {
                     c2.SetDefaultBackgroundColor(background)?;
@@ -2734,10 +2802,11 @@ impl Browser {
         }
         self.panel_dirty = true;
         if sound_started {
-            // звук идёт — сессия в микшере уже есть: подписать её «Vervalivo», а не «WebView2»
-            let mut pid = 0u32;
-            if unsafe { self.chrome_view.BrowserProcessId(&mut pid) }.is_ok() {
-                crate::mixer::name_sessions(pid);
+            // звук идёт — подписать сессию в микшере «Vervalivo», а не «WebView2»; она бывает
+            // ещё не создана — тогда подпишет повтор через 2 с
+            self.name_audio();
+            unsafe {
+                let _ = SetTimer(Some(self.host), MIXER_TIMER, 2000, None);
             }
         }
         if let Some((url, icon)) = learned {
@@ -2805,10 +2874,35 @@ impl Browser {
         }
     }
 
+    /// Сессии звука наших процессов WebView2 — «Vervalivo» со своим значком в микшере.
+    fn name_audio(&self) {
+        let mut pid = 0u32;
+        if unsafe { self.chrome_view.BrowserProcessId(&mut pid) }.is_ok() {
+            crate::mixer::name_sessions(pid);
+        }
+    }
+
     /// Раз в 30 секунд: долго невидимые вкладки без звука засыпают, сессия пишется на диск.
     fn tick(&mut self) {
         if std::mem::take(&mut self.session_dirty) {
             self.save_session();
+        }
+        // звук играет — подписи в микшере на месте (новая сессия появляется, например, когда
+        // служба звука WebView2 перезапустилась)
+        let mut audible = false;
+        self.each_window(|b| {
+            audible |= b
+                .tabs
+                .iter()
+                .chain(b.stash.iter().flat_map(|s| s.tabs.iter()))
+                .any(|t| t.audio);
+        });
+        if audible {
+            self.name_audio();
+        }
+        // загрузки, о конце которых WebView2 не сообщил (вкладку закрыли, усыпили)
+        if self.downloads.refresh() {
+            self.each_window(|b| b.panel_dirty = true);
         }
         // памяти мало (занято 85 % и больше) — уснувшие вкладки выгружаем сразу, не ждём срока
         let tight = memory_load().is_some_and(|load| load >= TIGHT_MEMORY);
@@ -2817,6 +2911,7 @@ impl Browser {
 
     fn tick_window(&mut self, tight: bool) {
         let queue = self.queue.clone();
+        let downloading = self.downloads.busy_tabs();
         let never = self.settings.never_sleep.clone();
         let spaces = std::iter::once(self.space).chain(self.stash.iter().map(|s| s.space));
         let times: Vec<_> = spaces.map(|id| sleep_times(self.spaces.get(id))).collect();
@@ -2829,7 +2924,10 @@ impl Browser {
                     continue;
                 }
                 let hidden = tab.hidden_since.map(|t| t.elapsed());
-                let busy = tab.audio || tab.loading || tab.new_window.is_some();
+                let busy = tab.audio
+                    || tab.loading
+                    || tab.new_window.is_some()
+                    || downloading.contains(&tab.id);
                 let expired = hidden.is_some_and(|h| discard.is_some_and(|d| h >= d));
                 if (expired || (tight && tab.asleep)) && !busy {
                     if let Some(page) = tab.page.take() {
@@ -2944,6 +3042,9 @@ impl Browser {
                     let _ = page.view.CanGoForward(&mut forward);
                 }
             }
+            if tab.back_to.is_some() {
+                back = BOOL(1);
+            }
         }
         serde_json::json!({
             "tabs": tabs,
@@ -2969,6 +3070,14 @@ impl Browser {
             "foreground": self.window == self.last_active,
             "pwOffer": self.pw_offer.as_ref().filter(|o| o.0 == self.active).map(|o| {
                 serde_json::json!({ "origin": o.1, "username": o.2 })
+            }),
+            "extAsk": self.ext_ask.as_ref().filter(|a| a.0 == self.window).map(|(_, id, p)| {
+                serde_json::json!({
+                    "id": id, "name": p.name, "allSites": p.all_sites,
+                    "sites": p.sites.iter().take(5).collect::<Vec<_>>(),
+                    "more": p.sites.len().saturating_sub(5),
+                    "apis": p.apis, "risky": p.risky,
+                })
             }),
         })
         .to_string()
@@ -3182,12 +3291,36 @@ impl Browser {
             Some("winClose") => unsafe {
                 let _ = PostMessageW(Some(self.window), WM_CLOSE, WPARAM(0), LPARAM(0));
             },
+            Some("dlRefresh") => {
+                if self.downloads.refresh() {
+                    self.each_window(|b| b.panel_dirty = true);
+                }
+            }
             Some("dl") => {
                 if let (Some(id), Some(action)) = (id, msg["action"].as_str()) {
                     if self.downloads.action(id, action) {
                         self.each_window(|b| b.panel_dirty = true);
                     }
                 }
+            }
+            Some("extAsk") => {
+                if let Some((_, id, _)) = self.ext_ask.take() {
+                    let dir = self.session_dir.join("Extensions");
+                    let install = msg["install"].as_bool() == Some(true);
+                    let placed = if install {
+                        crate::store::commit(&dir, &id)
+                            .map_err(|e| eprintln!("[vervalivo] установка {id}: {e}"))
+                            .ok()
+                    } else {
+                        crate::store::discard(&dir, &id);
+                        None
+                    };
+                    if let Some(path) = &placed {
+                        crate::extensions::add_folder(&self.chrome_view, path.clone(), &self.queue);
+                    }
+                    self.installed_message(&id, placed.is_some(), !install);
+                }
+                self.each_window(|b| b.panel_dirty = true);
             }
             Some("pwSave") => {
                 if let Some((_, origin, username, password)) = self.pw_offer.take() {
@@ -3393,8 +3526,13 @@ impl Browser {
                 // первая панель за запуск — повод проверить обновления расширений
                 if !self.ext_checked {
                     self.ext_checked = true;
-                    self.check_extension_updates();
-                    self.check_update();
+                    // сами в сеть — только если не выключено в «Куда ходит Vervalivo»
+                    if self.settings.ext_updates {
+                        self.check_extension_updates();
+                    }
+                    if self.settings.auto_update {
+                        self.check_update();
+                    }
                 }
                 self.push_extensions();
                 self.push_lang();
@@ -3623,6 +3761,19 @@ impl Browser {
             .next()
             .unwrap_or("158.0")
             .to_string()
+    }
+
+    /// Панелям всех окон: чем кончилась установка (`cancelled` — человек отказался).
+    fn installed_message(&mut self, id: &str, ok: bool, cancelled: bool) {
+        let json = serde_json::json!({
+            "installed": { "id": id, "ok": ok, "cancelled": cancelled },
+        })
+        .to_string();
+        self.each_window(|b| unsafe {
+            let _ = b
+                .chrome_view
+                .PostWebMessageAsJson(&HSTRING::from(json.as_str()));
+        });
     }
 
     /// Раз за запуск: новые версии расширений из магазина — в фоне, встанут при перезапуске.
@@ -5007,7 +5158,28 @@ impl Browser {
                 );
                 let zoom = self.settings.zoom;
                 let folder = self.settings.download_dir.clone();
+                let smart_screen = self.settings.smart_screen;
                 self.settings.apply(&msg["values"]);
+                if self.settings.smart_screen != smart_screen {
+                    let on = self.settings.smart_screen;
+                    let pages = self
+                        .tabs
+                        .iter()
+                        .chain(self.stash.iter().flat_map(|s| s.tabs.iter()))
+                        .chain(self.parked.iter().flat_map(|w| {
+                            w.tabs
+                                .iter()
+                                .chain(w.stash.iter().flat_map(|s| s.tabs.iter()))
+                        }))
+                        .filter_map(|t| t.page.as_ref());
+                    for page in pages {
+                        unsafe {
+                            if let Ok(settings) = page.view.Settings() {
+                                set_smart_screen(&settings, on);
+                            }
+                        }
+                    }
+                }
                 if self.settings.download_dir != folder {
                     unsafe {
                         crate::downloads::set_folder(
@@ -5155,6 +5327,26 @@ impl Browser {
                         "revealed": { "id": login.id, "password": login.password },
                     }));
                 }
+                return;
+            }
+            Some("passwordCopy") => {
+                // пароль кладёт браузер сам: без журнала Win+V и облака, через 30 с стирает
+                let seq = msg["id"]
+                    .as_u64()
+                    .and_then(|i| self.passwords.get(i as u32))
+                    .and_then(|login| crate::clip::copy_secret(self.host, &login.password));
+                if seq.is_some() {
+                    self.clip_seq = seq;
+                    unsafe {
+                        let _ = SetTimer(
+                            Some(self.host),
+                            CLIP_TIMER,
+                            crate::clip::CLEAR_AFTER_MS,
+                            None,
+                        );
+                    }
+                }
+                reply(serde_json::json!({ "passwordCopied": seq.is_some() }));
                 return;
             }
             Some("passwordRemove") => {
@@ -5344,15 +5536,21 @@ impl Browser {
     fn navigate(&mut self, url: String) {
         if let Some(tab) = self.tab_mut(self.active) {
             if tab.dozing {
-                // спящая вкладка уходит на другой адрес: старую страницу не будим
+                // спящая вкладка уходит на другой адрес: старую страницу не будим, а закрываем —
+                // замороженную (а то и вытесненную в файл подкачки) Chromium сначала
+                // размораживает, и переход ждал этого 3–5 с. Новая страница — за доли секунды;
+                // «Назад» с её начала вернёт на старый адрес
                 tab.dozing = false;
-                if tab.page.is_none() {
-                    tab.pending = Some(url.clone());
+                if let Some(page) = tab.page.take() {
+                    unsafe {
+                        let _ = page.controller.Close();
+                    }
+                    tab.asleep = false;
                 }
+                tab.back_to = Some(tab.url.clone()).filter(|u| !pages::is_blank(u));
+                tab.pending = Some(url.clone());
                 let id = self.active;
-                if self.tab(id).is_some_and(|t| t.page.is_none()) {
-                    self.create_page(id);
-                }
+                self.create_page(id);
                 self.show_active();
             }
         }
@@ -5437,7 +5635,16 @@ impl Browser {
             // спящую сначала будим: иначе страница уйдёт назад невидимой под экраном сна
             Action::Back => {
                 self.wake_active();
-                self.with_view(|v| unsafe { v.GoBack() });
+                let mut can = BOOL(0);
+                self.with_view(|v| unsafe { v.CanGoBack(&mut can) });
+                let back_to = self
+                    .tab_mut(self.active)
+                    .filter(|t| t.page.is_some() && !can.as_bool())
+                    .and_then(|t| t.back_to.take());
+                match back_to {
+                    Some(url) => self.navigate(url),
+                    None => self.with_view(|v| unsafe { v.GoBack() }),
+                }
             }
             Action::Forward => {
                 self.wake_active();
@@ -5701,6 +5908,17 @@ impl Browser {
                         let _ = c.SetIsVisible(visible);
                     }
                 }
+            }
+        }
+    }
+
+    /// Напомнить WebView2 панели и открытой страницы, где они: после показа они иногда
+    /// остаются тёмными, пока окно не сдвинут.
+    fn repaint(&self) {
+        unsafe {
+            let _ = self.chrome.NotifyParentWindowPositionChanged();
+            if let Some(page) = self.tab(self.active).and_then(|t| t.page.as_ref()) {
+                let _ = page.controller.NotifyParentWindowPositionChanged();
             }
         }
     }
@@ -6148,7 +6366,7 @@ unsafe fn watch_targets(view: &ICoreWebView2, queue: &Rc<Queue>) {
 
 /// Сайт не получает мост к браузеру: ни объектов хоста, ни сообщений.
 /// Сообщения включены ради своих страниц; от чужих их не слушаем (см. `wire_page`).
-unsafe fn setup_page(view: &ICoreWebView2) -> WinResult<()> {
+unsafe fn setup_page(view: &ICoreWebView2, smart_screen: bool) -> WinResult<()> {
     let settings = view.Settings()?;
     settings.SetAreHostObjectsAllowed(false)?;
     settings.SetIsWebMessageEnabled(true)?;
@@ -6159,7 +6377,16 @@ unsafe fn setup_page(view: &ICoreWebView2) -> WinResult<()> {
         s4.SetIsPasswordAutosaveEnabled(false)?;
         s4.SetIsGeneralAutofillEnabled(true)?;
     }
+    set_smart_screen(&settings, smart_screen);
     Ok(())
+}
+
+/// Microsoft SmartScreen (адреса страниц и загрузок проверяет Microsoft): по умолчанию включён,
+/// в настройках можно выключить. Действует со следующего перехода.
+unsafe fn set_smart_screen(settings: &ICoreWebView2Settings, on: bool) {
+    if let Ok(s8) = settings.cast::<ICoreWebView2Settings8>() {
+        let _ = s8.SetIsReputationCheckingRequired(on);
+    }
 }
 
 /// Фон пустой WebView2 (пока страница не нарисовалась) — цвет фона темы, `#rrggbb`.

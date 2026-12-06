@@ -1,0 +1,36 @@
+# cargo deny check: known vulnerabilities (RustSec), licenses, where crates come from.
+# Runs in GitHub Actions (.github/workflows/ci.yml). Vervalivo is Windows-only.
+
+[graph]
+targets = ["x86_64-pc-windows-msvc"]
+
+[advisories]
+# known vulnerabilities fail the check; unmaintained and unsound crates too
+unmaintained = "all"
+unsound = "all"
+yanked = "deny"
+ignore = []
+
+[licenses]
+confidence-threshold = 0.93
+# the project rule: MIT, Apache-2.0, BSD, zlib, MPL-2.0 (LGPL only dynamically, GPL/AGPL never).
+# Unicode-3.0: Unicode data tables in unicode-ident (build-time only), a permissive license.
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "Zlib",
+    "MPL-2.0",
+    "Unicode-3.0",
+]
+exceptions = []
+
+[bans]
+# several versions of one crate only warn: the windows crates bump often
+multiple-versions = "warn"
+wildcards = "deny"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

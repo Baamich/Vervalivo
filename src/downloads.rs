@@ -27,6 +27,8 @@ pub struct Download {
     started: u64,
     /// Из приватного окна: на диск не пишем.
     private: bool,
+    /// Вкладка, с которой качается: пока идёт загрузка, она не засыпает и не выгружается.
+    tab: u32,
 }
 
 fn now() -> u64 {
@@ -69,6 +71,7 @@ impl Downloads {
                     state,
                     started: d["started"].as_u64().unwrap_or(0),
                     private: false,
+                    tab: 0,
                 });
                 next_id += 1;
             }
@@ -108,6 +111,7 @@ impl Downloads {
         args: &ICoreWebView2DownloadStartingEventArgs,
         queue: &Rc<Queue>,
         private: bool,
+        tab: u32,
     ) -> WinResult<()> {
         args.SetHandled(true)?;
         let op = args.DownloadOperation()?;
@@ -148,6 +152,7 @@ impl Downloads {
                 state: "progress",
                 started: now(),
                 private,
+                tab,
             },
         );
         self.list.truncate(LIMIT);
@@ -221,6 +226,48 @@ impl Downloads {
             return true;
         }
         false
+    }
+
+    /// Перечитать все идущие загрузки: о конце WebView2 иногда не сообщает (вкладку закрыли
+    /// или усыпили), и готовый файл висел в списке «качается». `true` — список изменился.
+    pub fn refresh(&mut self) -> bool {
+        let ids: Vec<u32> = self
+            .list
+            .iter()
+            .filter(|d| d.op.is_some())
+            .map(|d| d.id)
+            .collect();
+        let mut changed = false;
+        for id in ids {
+            changed |= self.changed(id, false);
+            let Some(d) = self.list.iter_mut().find(|d| d.id == id) else {
+                continue;
+            };
+            // WebView2 молчит, а файл уже на месте под своим именем: Chromium переименовывает
+            // недокачанный файл в окончательный только в самом конце
+            let size = std::fs::metadata(&d.path)
+                .ok()
+                .filter(|m| m.is_file())
+                .map(|m| m.len() as i64);
+            let whole = size.is_some_and(|n| d.total <= 0 || n == d.total);
+            if d.op.is_some() && d.state == "progress" && whole {
+                d.state = "done";
+                d.received = size.unwrap_or(d.received);
+                d.op = None;
+                self.save();
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    /// Вкладки, с которых сейчас что-то качается.
+    pub fn busy_tabs(&self) -> Vec<u32> {
+        self.list
+            .iter()
+            .filter(|d| d.op.is_some())
+            .map(|d| d.tab)
+            .collect()
     }
 
     /// Действие из панели. `true` — список изменился.

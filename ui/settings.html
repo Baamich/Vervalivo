@@ -62,6 +62,11 @@
   .choice:hover { background: var(--sky-3); }
   .choice.on { border-color: var(--dawn); color: var(--dawn); }
   .line { display: flex; align-items: center; gap: 10px; margin-top: 10px; }
+  .net { border-top: 1px solid var(--line); padding: 12px 0 2px; display: grid; grid-template-columns: 1fr auto; gap: 4px 16px; align-items: start; }
+  .net b { font-weight: 600; }
+  .net p { grid-column: 1; margin: 0; color: var(--dim); line-height: 1.45; }
+  .net .ctl { grid-column: 2; grid-row: 1 / span 3; align-self: center; }
+  .net .fixed { color: var(--dim); font-size: 12px; max-width: 170px; text-align: right; }
   .line label { flex: 1; }
   input[type=number] {
     width: 90px; height: 32px; padding: 0 10px; border-radius: 8px;
@@ -336,6 +341,36 @@
     <p class="hint" data-t="aboutLicense"></p>
   </section>
 
+  <section id="s-net" data-g="privacy" data-sub="subNet">
+    <h2 data-t="netTitle"></h2>
+    <p class="hint" data-t="netHint"></p>
+    <div class="net">
+      <b data-t="netSmartName"></b><p data-t="netSmartWhat"></p>
+      <div class="ctl choices"><button class="choice" data-net="smartScreen" data-v="1" data-t="netOn"></button><button class="choice" data-net="smartScreen" data-v="0" data-t="netOff"></button></div>
+    </div>
+    <div class="net">
+      <b data-t="netGithubName"></b><p data-t="netGithubWhat"></p>
+      <div class="ctl choices"><button class="choice" data-net="autoUpdate" data-v="1" data-t="netOn"></button><button class="choice" data-net="autoUpdate" data-v="0" data-t="netOff"></button></div>
+    </div>
+    <div class="net">
+      <b data-t="netStoreName"></b><p data-t="netStoreWhat"></p>
+      <div class="ctl choices"><button class="choice" data-net="extUpdates" data-v="1" data-t="netOn"></button><button class="choice" data-net="extUpdates" data-v="0" data-t="netOff"></button></div>
+    </div>
+    <div class="net">
+      <b data-t="netTranslateName"></b><p data-t="netTranslateWhat"></p>
+      <div class="ctl fixed" data-t="netOnAction"></div>
+    </div>
+    <div class="net">
+      <b data-t="netIconsName"></b><p data-t="netIconsWhat"></p>
+      <div class="ctl fixed" data-t="netOnAction"></div>
+    </div>
+    <div class="net">
+      <b data-t="netEngineName"></b><p data-t="netEngineWhat"></p>
+      <div class="ctl fixed" data-t="netWindows"></div>
+    </div>
+    <p class="hint" data-t="netSites" style="margin:12px 0 0"></p>
+  </section>
+
   <section id="s-data" data-g="privacy" data-sub="subData">
     <h2 data-t="dataTitle"></h2>
     <p class="hint" data-t="dataHint"></p>
@@ -392,7 +427,7 @@
       aboutTitle: "Обновление", aboutVersion: "Vervalivo {v}",
       aboutLicense: "Открытый код под лицензией MIT. Страницы показывает Microsoft Edge WebView2. Внутри: webview2-com, windows-rs, serde_json (MIT или Apache-2.0), rusqlite (MIT) и SQLite (общественное достояние).",
       updateCheck: "Проверить", updateApply: "Перезапустить и обновить",
-      upIdle: "Проверяется раз за запуск, само.", upChecking: "Проверяется…", upLatest: "Это последняя версия.",
+      upIdle: "Проверяется раз за запуск, само.", upOff: "Сама не проверяется (выключено в «Куда ходит Vervalivo»): нажмите «Проверить».", upChecking: "Проверяется…", upLatest: "Это последняя версия.",
       upReady: "Скачана версия {v}: перезапустится с теми же вкладками.", upError: "Не получилось: {e}",
       upDev: "Сборка разработки не обновляется сама.",
       subSearch: "Поисковик для адресной строки",
@@ -404,6 +439,25 @@
       subDl: "Папка для загрузок",
       subPerm: "Камера, микрофон, уведомления…",
       subData: "История, кэш, cookie",
+      subNet: "Куда ходит Vervalivo и что туда уходит",
+      netTitle: "Куда ходит Vervalivo",
+      netHint: "Все обращения в сеть самого браузера: куда, когда и что уходит. Телеметрии нет. Запросы открытых сайтов сюда не входят — их делают сами сайты.",
+      netSmartName: "Microsoft SmartScreen",
+      netSmartWhat: "Защита от фишинга и вредных загрузок, встроена в движок WebView2. Адреса открываемых страниц и загрузок проверяются у Microsoft. Выключите — Microsoft их не узнает, но и предупреждений о поддельных сайтах не будет.",
+      netGithubName: "GitHub — обновления Vervalivo",
+      netGithubWhat: "Раз за запуск: спросить номер последней версии, скачать её и проверить подпись. О вас ничего не уходит, кроме адреса подключения. Выключено — проверяйте кнопкой в «О Vervalivo».",
+      netStoreName: "Магазин Chrome (Google) — расширения",
+      netStoreWhat: "Установка — когда вы нажали «Установить». Раз за запуск — проверка новых версий: уходят номера и версии установленных расширений.",
+      netTranslateName: "Google Переводчик",
+      netTranslateWhat: "Только когда вы переводите: выделенный текст, набранный в переводчике или текст страницы.",
+      netIconsName: "Сами сайты — значки",
+      netIconsWhat: "Значок для закладки или плитки без значка: запрос к самому этому сайту.",
+      netEngineName: "Microsoft — движок WebView2",
+      netEngineWhat: "Обновления движка и его частей (Widevine для видео, списки сертификатов). Диагностика движка — по настройке «Диагностика и отзывы» Windows.",
+      netSites: "Ещё сеть идёт к поисковику, который вы выбрали, — только когда вы ищете.",
+      netOn: "Включено", netOff: "Выключено",
+      netOnAction: "Только по вашему действию",
+      netWindows: "Управляет Windows",
       subExt: "Включить, выключить, удалить",
       subDefault: "Открывать ссылки в Vervalivo",
       subImport: "Закладки и история из Opera GX, Chrome…",
@@ -529,7 +583,7 @@
       aboutTitle: "Updates", aboutVersion: "Vervalivo {v}",
       aboutLicense: "Open source under the MIT license. Pages are shown by Microsoft Edge WebView2. Inside: webview2-com, windows-rs, serde_json (MIT or Apache-2.0), rusqlite (MIT) and SQLite (public domain).",
       updateCheck: "Check", updateApply: "Restart and update",
-      upIdle: "Checked once per launch, on its own.", upChecking: "Checking…", upLatest: "This is the latest version.",
+      upIdle: "Checked once per launch, on its own.", upOff: "Not checked on its own (turned off in Where Vervalivo connects): press Check.", upChecking: "Checking…", upLatest: "This is the latest version.",
       upReady: "Version {v} is downloaded: restarts with the same tabs.", upError: "Failed: {e}",
       upDev: "A development build does not update itself.",
       subSearch: "Search engine for the address bar",
@@ -541,6 +595,25 @@
       subDl: "Downloads folder",
       subPerm: "Camera, microphone, notifications…",
       subData: "History, cache, cookies",
+      subNet: "Where Vervalivo connects and what it sends",
+      netTitle: "Where Vervalivo connects",
+      netHint: "Every network request the browser makes on its own: where, when and what is sent. No telemetry. Requests of the sites you open are not listed — the sites make them.",
+      netSmartName: "Microsoft SmartScreen",
+      netSmartWhat: "Protection from phishing and harmful downloads, built into the WebView2 engine. Addresses of pages and downloads are checked with Microsoft. Turn it off and Microsoft won't see them, but there will be no warnings about fake sites either.",
+      netGithubName: "GitHub — Vervalivo updates",
+      netGithubWhat: "Once per start: ask for the latest version number, download it and check its signature. Nothing about you is sent except your connection address. Off — use the button in About Vervalivo.",
+      netStoreName: "Chrome Web Store (Google) — extensions",
+      netStoreWhat: "Installing — when you press Install. Once per start — checking for new versions: the ids and versions of installed extensions are sent.",
+      netTranslateName: "Google Translate",
+      netTranslateWhat: "Only when you translate: the selected text, the text typed in the translator or the page text.",
+      netIconsName: "The sites themselves — icons",
+      netIconsWhat: "An icon for a bookmark or tile without one: a request to that site itself.",
+      netEngineName: "Microsoft — the WebView2 engine",
+      netEngineWhat: "Updates of the engine and its parts (Widevine for video, certificate lists). Engine diagnostics follow the Windows Diagnostics & feedback setting.",
+      netSites: "The search engine you picked is contacted only when you search.",
+      netOn: "On", netOff: "Off",
+      netOnAction: "Only when you act",
+      netWindows: "Managed by Windows",
       subExt: "Turn on, off, remove",
       subDefault: "Open links in Vervalivo",
       subImport: "Bookmarks and history from Opera GX, Chrome…",
@@ -696,6 +769,7 @@
     for (const b of document.querySelectorAll("[data-startup]")) b.classList.toggle("on", b.dataset.startup === settings.startup);
     for (const b of document.querySelectorAll("[data-fps]")) b.classList.toggle("on", (b.dataset.fps === "60") === (settings.fps60 !== false));
     for (const b of document.querySelectorAll("[data-ua]")) b.classList.toggle("on", (b.dataset.ua === "chrome") === (settings.siteChrome !== false));
+    for (const b of document.querySelectorAll("[data-net]")) b.classList.toggle("on", (b.dataset.v === "1") === (settings[b.dataset.net] !== false));
     $("startPage").disabled = settings.startup !== "page";
     if (document.activeElement !== $("tz")) { $("tz").value = settings.timezone || ""; showTzNow(); }
     if (document.activeElement !== $("startPage")) $("startPage").value = settings.startPage;
@@ -812,6 +886,7 @@
   for (const b of document.querySelectorAll("[data-theme]")) b.onclick = () => set({ theme: b.dataset.theme });
   for (const b of document.querySelectorAll("[data-fps]")) b.onclick = () => set({ fps60: b.dataset.fps === "60" });
   for (const b of document.querySelectorAll("[data-ua]")) b.onclick = () => set({ siteChrome: b.dataset.ua === "chrome" });
+  for (const b of document.querySelectorAll("[data-net]")) b.onclick = () => set({ [b.dataset.net]: b.dataset.v === "1" });
   for (const b of document.querySelectorAll("[data-startup]")) {
     b.onclick = () => {
       set({ startup: b.dataset.startup });
@@ -1090,7 +1165,8 @@
     if (!lastUpdate) return;
     const u = lastUpdate.update;
     $("aboutVersion").textContent = t("aboutVersion").replace("{v}", lastUpdate.version);
-    const key = { idle: "upIdle", checking: "upChecking", latest: "upLatest", ready: "upReady", error: "upError", dev: "upDev" }[u.state] || "upIdle";
+    let key = { idle: "upIdle", checking: "upChecking", latest: "upLatest", ready: "upReady", error: "upError", dev: "upDev" }[u.state] || "upIdle";
+    if (key === "upIdle" && settings && settings.autoUpdate === false) key = "upOff";
     $("updateState").textContent = t(key).replace("{v}", u.version || "").replace("{e}", u.error || "");
     $("updateApply").hidden = u.state !== "ready";
     $("updateCheck").disabled = u.state === "checking";

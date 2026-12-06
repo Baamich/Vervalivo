@@ -73,6 +73,32 @@ pub fn wait_free(root: &Path) {
     }
 }
 
+/// Процесс браузера WebView2 прошлого запуска ещё жив: он держит `EBWebView\lockfile` своей
+/// папки открытым без общего доступа. Если запуститься сейчас, новые вкладки и панель
+/// подключатся к нему, умирающему: страницы виснут, панель остаётся тёмной, а его процессы
+/// без живого родителя Диспетчер задач показывает отдельно, как «Microsoft Edge WebView2».
+/// Ждём, пока он уйдёт (обычно 1–5 с), но не дольше 9 с: второй запуск ждёт наше окно 10 с.
+pub fn wait_webview(data_dir: &Path) {
+    use std::os::windows::fs::OpenOptionsExt;
+    let lock = data_dir.join("EBWebView").join("lockfile");
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_secs(9) {
+        // 32 — файл открыт другим процессом, 5 — он уже удаляется при закрытии
+        let busy = match std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&lock)
+        {
+            Ok(_) => false,
+            Err(e) => matches!(e.raw_os_error(), Some(32 | 5)),
+        };
+        if !busy {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
 /// Открыт ли экземпляр с этой папкой данных.
 pub fn running(root: &Path) -> bool {
     let name = HSTRING::from(format!("Local\\Vervalivo-{:016x}", hash(root)));
@@ -139,6 +165,38 @@ pub fn forward(root: &Path, targets: &[String]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn waits_for_the_old_webview_to_let_go() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = std::env::temp_dir().join(format!("vervalivo-lock-{}", std::process::id()));
+        let lock = dir.join("EBWebView").join("lockfile");
+        std::fs::create_dir_all(lock.parent().unwrap()).unwrap();
+        // файла нет — ждать нечего
+        let start = Instant::now();
+        wait_webview(&dir);
+        assert!(start.elapsed() < Duration::from_millis(100));
+        // файл держат без общего доступа, как процесс браузера WebView2, и отпускают через 0,4 с
+        let held = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .share_mode(0)
+            .open(&lock)
+            .unwrap();
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(400));
+            drop(held);
+        });
+        let start = Instant::now();
+        wait_webview(&dir);
+        let waited = start.elapsed();
+        release.join().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(waited >= Duration::from_millis(350), "{waited:?}");
+        assert!(waited < Duration::from_secs(3), "{waited:?}");
+    }
 
     #[test]
     fn round_trip() {
