@@ -25,10 +25,10 @@ It is made to stay out of the way while something heavier runs — a game or a s
 - Tabs, windows, private window, pinned tabs and tab groups, dragging tabs between windows.
 - **Spaces** on a narrow left rail: separate sets of tabs (work, games, music…), each with its own sleep time.
 - Bookmarks, history, downloads, site permissions, own context menu.
-- **Passwords** encrypted by Windows (DPAPI), saved with the user name, including two-step sign-ins (Google, Twitch). A password reaches a site only after you click it in the list, and only the site it was saved for. A copied password stays out of clipboard history (Win+V) and is cleared after 30 seconds.
+- **Passwords** encrypted by Windows (DPAPI) on disk and in memory, saved with the user name, including two-step sign-ins (Google, Twitch). A password reaches a site only after you click it in the list, and only the site it was saved for; the site's own scripts cannot see or fake this exchange. Showing or copying a password asks Windows to confirm it's you (Windows Hello or your account password). A copied password stays out of clipboard history (Win+V) and is cleared after 30 seconds.
 - **New tab** with your own tiles and up to three clocks in different time zones.
 - **Translation** of the whole page in place, like Chrome (click again for the original), and of selected text in a side panel.
-- **Chrome Web Store extensions** — straight from the store's blue "Add" button. Extensions get the same ID as in Chrome, so the ones that check their ID with a server work too. Before installing, a card shows what the extension will be able to do, with access to all sites and risky permissions highlighted. Right-click an extension for options, store page, pin, disable, remove.
+- **Chrome Web Store extensions** — straight from the store's blue "Add" button. Extensions get the same ID as in Chrome, so the ones that check their ID with a server work too. Packages are checked by their signature before unpacking. Before installing, a card shows what the extension will be able to do, with access to all sites and risky permissions highlighted. Right-click an extension for options, store page, pin, disable, remove.
 - Sites and extensions see Vervalivo as Chrome of the same version (switch to "Edge" in settings).
 - **Themes:** 6 light and 7 dark, a theme editor (a built-in theme is saved as your own copy), themes as files. Sites follow the dark or light theme.
 - Moving in from Chrome, Opera GX, Opera, Edge, Yandex Browser, Brave, Vivaldi.
@@ -60,7 +60,7 @@ Every release file has a `.sha256` and a `.sig` next to it. The `.sig` is an ECD
 To check a file yourself (Windows PowerShell, in the folder with the downloads):
 
 ```powershell
-$v = "0.1.4"; $f = "Vervalivo-Setup-$v.exe"; $kind = "vervalivo-setup"   # portable: "Vervalivo-$v.exe", "vervalivo-update"
+$v = "0.1.5"; $f = "Vervalivo-Setup-$v.exe"; $kind = "vervalivo-setup"   # portable: "Vervalivo-$v.exe", "vervalivo-update"
 $key = (Invoke-RestMethod "https://raw.githubusercontent.com/Baamich/Vervalivo/v$v/keys/release-p256.pub").Trim().Split("`n")[0]
 $bytes = { param($s) [byte[]](-split ($s.Trim() -replace '..', '0x$& ')) }
 $blob = [byte[]](0x45, 0x43, 0x53, 0x31, 0x20, 0, 0, 0) + (& $bytes $key)
@@ -70,6 +70,16 @@ $ecdsa.VerifyData([Text.Encoding]::UTF8.GetBytes("$kind $v $hash"), (& $bytes (G
 ```
 
 `True` means the file is exactly what the author signed.
+
+The key above comes from this repository. To be sure it is the author's, compare its fingerprint (SHA-256 of the 64 key bytes) with the one the author publishes elsewhere:
+
+```
+2477 212D D37D 7ABA 6C12 ADF0 81B1 2D70 1A89 A8A4 02E4 7388 FADA B0B6 7326 D74C
+```
+
+```powershell
+$h = [Security.Cryptography.SHA256]::Create().ComputeHash((& $bytes $key)); (-join ($h | % { $_.ToString("X2") })) -replace '(.{4})(?!$)', '$1 '
+```
 
 ## Efirra
 

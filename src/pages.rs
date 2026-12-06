@@ -91,6 +91,12 @@ pub fn allowed(page: &str, cmd: &str) -> bool {
             "passwordRemove",
             "passwordReveal",
             "passwordCopy",
+            "passwordLock",
+            "passwordUnlock",
+            "passwordUnlockOwn",
+            "passwordSetOwn",
+            "passwordSkipOwn",
+            "passwordClearOwn",
             "passwordsImport",
         ],
         "settings" => &[
@@ -118,6 +124,7 @@ pub fn allowed(page: &str, cmd: &str) -> bool {
             "update",
             "updateCheck",
             "updateApply",
+            "changes",
         ],
         "welcome" => &["settings", "setSettings", "closeTab"],
         "source" => &["source"],
@@ -126,9 +133,30 @@ pub fn allowed(page: &str, cmd: &str) -> bool {
     list.contains(&cmd)
 }
 
+/// Что нового по версиям (Настройки → О Vervalivo): `docs/changes.json`, рус. и англ.
+pub const CHANGES: &str = include_str!("../docs/changes.json");
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn changes_start_with_this_version() {
+        let v: serde_json::Value = serde_json::from_str(CHANGES).unwrap();
+        let list = v.as_array().unwrap();
+        // новая версия — запиши в docs/changes.json, что в ней нового
+        assert_eq!(list[0]["version"], env!("CARGO_PKG_VERSION"));
+        for version in list {
+            for item in version["items"].as_array().unwrap() {
+                assert!(matches!(
+                    item["kind"].as_str(),
+                    Some("new" | "improved" | "fixed")
+                ));
+                assert!(item["ru"].as_str().is_some_and(|t| !t.is_empty()));
+                assert!(item["en"].as_str().is_some_and(|t| !t.is_empty()));
+            }
+        }
+    }
 
     #[test]
     fn names() {

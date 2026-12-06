@@ -52,15 +52,22 @@ unsafe fn open(owner: HWND) -> bool {
 /// Положить секрет в буфер. Возвращает номер содержимого буфера (`GetClipboardSequenceNumber`):
 /// по нему потом видно, не положили ли туда уже что-то другое.
 pub fn copy_secret(owner: HWND, text: &str) -> Option<u32> {
-    let mut wide: Vec<u16> = text.encode_utf16().collect();
-    wide.push(0);
-    let bytes: Vec<u8> = wide.iter().flat_map(|c| c.to_le_bytes()).collect();
+    let mut bytes = Vec::with_capacity(text.len() * 2 + 2);
+    for c in text.encode_utf16().chain([0]) {
+        bytes.extend_from_slice(&c.to_le_bytes());
+    }
+    let seq = put_text(owner, &bytes);
+    crate::passwords::wipe_bytes(&mut bytes);
+    seq
+}
+
+fn put_text(owner: HWND, bytes: &[u8]) -> Option<u32> {
     unsafe {
         if !open(owner) {
             return None;
         }
         let _ = EmptyClipboard();
-        let ok = put(CF_UNICODETEXT, &bytes);
+        let ok = put(CF_UNICODETEXT, bytes);
         if ok {
             // журнал буфера и облачный буфер Windows 10 смотрят на эти форматы
             let no = 0u32.to_le_bytes();

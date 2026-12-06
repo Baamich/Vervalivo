@@ -4,7 +4,7 @@
 //! Очередь разбирается в цикле сообщений, поэтому ни вложенных циклов, ни двойных заимствований.
 
 use std::cell::{Cell, RefCell};
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::mpsc::channel;
@@ -24,9 +24,10 @@ use webview2_com::{
     IsDocumentPlayingAudioChangedEventHandler, IsMutedChangedEventHandler,
     NavigationCompletedEventHandler, NavigationStartingEventHandler,
     NewWindowRequestedEventHandler, PermissionRequestedEventHandler, ProcessFailedEventHandler,
-    ShowSaveAsUICompletedHandler, SourceChangedEventHandler, TrySuspendCompletedHandler,
-    WebMessageReceivedEventHandler, WebResourceRequestedEventHandler,
-    WindowCloseRequestedEventHandler, ZoomFactorChangedEventHandler,
+    ServerCertificateErrorDetectedEventHandler, ShowSaveAsUICompletedHandler,
+    SourceChangedEventHandler, TrySuspendCompletedHandler, WebMessageReceivedEventHandler,
+    WebResourceRequestedEventHandler, WindowCloseRequestedEventHandler,
+    ZoomFactorChangedEventHandler,
 };
 use windows::core::{Interface, Result as WinResult, BOOL, HSTRING, PCWSTR, PWSTR};
 use windows::Win32::Foundation::POINT;
@@ -117,6 +118,8 @@ fn memory_load() -> Option<u32> {
 
 /// Проверка повисшей первой загрузки новой страницы.
 pub const STUCK_TIMER: usize = 8;
+/// Не ждать расширения запуска дольше этого: первые переходы вкладок идут сами.
+pub const EXT_READY_TIMER: usize = 11;
 /// Ещё раз подписать звук в микшере: сессия звука иногда появляется позже, чем вкладка
 /// сообщила о звуке.
 pub const MIXER_TIMER: usize = 9;
@@ -195,7 +198,8 @@ pub enum Event {
     /// Загрузка закончилась: успешно или нет.
     Loaded(u32, bool),
     /// Страница не открылась: код ошибки WebView2 — рисуем свою страницу ошибки.
-    Failed(u32, COREWEBVIEW2_WEB_ERROR_STATUS),
+    /// Переход не удался: код и адрес, куда шли (пусто — не знаем).
+    Failed(u32, COREWEBVIEW2_WEB_ERROR_STATUS, String),
     Fullscreen(u32),
     CloseRequested(u32),
     Crashed(u32),
@@ -235,8 +239,9 @@ pub enum Event {
     ),
     /// Загрузка продвинулась (`false`) или сменила состояние (`true`).
     DownloadChanged(u32, bool),
-    /// Сообщение скрипта паролей со страницы сайта: адрес страницы и JSON.
-    Password(u32, String, String),
+    /// Сообщение скрипта паролей из его изолированного мира: адрес страницы (от WebView2), JSON
+    /// и номер контекста этого мира (туда же потом подстановка).
+    Password(u32, String, String, i64),
     /// Исходный код страницы получен (адрес, ответ протокола отладки).
     Source(String, String),
     /// Выбрали наш пункт в контекстном меню вкладки.
@@ -261,6 +266,10 @@ pub enum Event {
     NameAudio,
     /// Пора стереть скопированный пароль из буфера обмена.
     ClearClipboard,
+    /// Расширения запуска встали (или не дождались — по таймеру): первые переходы вкладок можно.
+    ExtensionsReady,
+    /// Ответ окна Windows «это вы?» (`winauth`).
+    Auth(usize),
     /// У цели появился адрес (`Target.targetInfoChanged`).
     TargetUrl(String),
     Adopt,
@@ -280,6 +289,12 @@ pub enum Event {
     Foreground,
     /// На странице магазина нажали его кнопку «Установить».
     StoreInstall(u32),
+    /// На странице встали в поле входа: пора включить канал скрипта паролей.
+    PwHint(u32),
+    /// Появился изолированный мир скрипта паролей (номер контекста).
+    PwWorld(u32, i64),
+    /// «Всё равно перейти» на своей странице ошибки сертификата: вкладка и адрес документа.
+    CertProceed(u32, String),
     /// Текст страницы для перевода собран (ответ `page_translate::COLLECT`).
     PageText(u32, String),
     /// Перевод пришёл из потока.
@@ -338,6 +353,11 @@ impl Queue {
 struct Page {
     controller: ICoreWebView2Controller,
     view: ICoreWebView2,
+    /// Первый адрес вкладки, пока ждём расширения запуска (`ExtensionsReady`).
+    first_url: Rc<RefCell<Option<String>>>,
+    /// `Runtime.enable` у вкладки уже включён (ради канала скрипта паролей): включаем только
+    /// там, где встали в поле входа, — иначе каждая страница слала бы браузеру свой console.log.
+    pw_runtime: Cell<bool>,
     /// Первый переход страницы уже отдан (из ответа на скрипт паролей или проверкой
     /// `check_stuck`, если ответ так и не пришёл).
     navigated: Rc<Cell<bool>>,
@@ -380,6 +400,8 @@ struct Tab {
     /// Спящую страницу заменили новой (переход из спящей вкладки): «Назад» в начале
     /// новой истории ведёт сюда.
     back_to: Option<String>,
+    /// Контекст изолированного мира скрипта паролей в открытом документе: подстановка — туда.
+    pw_context: Option<i64>,
 }
 
 /// Группа вкладок: вкладки группы стоят подряд, группу можно свернуть.
@@ -466,13 +488,26 @@ pub struct Browser {
     /// Имя, которое последним ввели на сайте: вкладка, сайт, имя. Для входа в два шага.
     pw_user: Option<(u32, String, String)>,
     /// Предложение сохранить пароль: вкладка, сайт, имя, пароль.
-    pw_offer: Option<(u32, String, String, String)>,
+    pw_offer: Option<(u32, String, String, crate::passwords::Secret)>,
     /// Когда подставили пароль: фокус, который вернётся странице, список снова не открывает.
     pw_filled: Option<Instant>,
     /// Пароль в буфере обмена: номер содержимого буфера, когда его положили (стереть через 30 с).
     clip_seq: Option<u32>,
+    /// Расширения запуска встали: первые переходы вкладок больше не ждут.
+    ext_ready: Rc<Cell<bool>>,
+    /// Вкладки, открытые только ради загрузки: закрыть, когда она кончится.
+    close_after_download: Vec<u32>,
+    /// Показ паролей открыт до (5 минут после подтверждения Windows или своего пароля).
+    pw_unlocked: Option<Instant>,
+    /// Страница паролей, которая ждёт ответа окна Windows.
+    pw_auth_tab: Option<u32>,
+    /// Windows сказала, что у учётной записи нет пароля (в этот запуск): можно свой.
+    pw_no_windows: bool,
     /// Расширение скачано и ждёт «Установить»: окно, где спросили, id и что оно просит.
     ext_ask: Option<(HWND, String, crate::store::Perms)>,
+    /// Сайты этого компьютера и домашней сети, где человек решил пройти мимо ошибки сертификата
+    /// (`origin`). Только до выхода; читает обработчик WebView2.
+    cert_allowed: Rc<RefCell<HashSet<String>>>,
     /// Исходный код для вкладок `vervalivo://source`: id вкладки, адрес, текст (`None` — не вышло).
     sources: Vec<(u32, String, Option<String>)>,
     /// Обновления расширений за этот запуск уже проверяли.
@@ -579,13 +614,37 @@ const STORE_SCRIPT: &str = r#"(() => {
   }, true);
 })();"#;
 
-/// Скрипт паролей на страницах сайтов (только верхний документ, только http/https):
-/// замечает вход, просит список под полем входа, заполняет по выбору в панели.
-const PASSWORD_SCRIPT: &str = r#"(() => {
+/// Подсказка на странице: встали в поле входа — браузер включает канал скрипта паролей
+/// (`Runtime.enable` этой вкладки). Подделать её сайт может, но это лишь включит канал у него же.
+const PW_HINT_SCRIPT: &str = r#"(() => {
   if (window.top !== window || !/^https?:$/.test(location.protocol)) return;
   const wv = window.chrome && window.chrome.webview;
   if (!wv) return;
-  const post = (m) => { try { wv.postMessage({ vzPw: m }); } catch {} };
+  const login = (el) => el instanceof HTMLInputElement && (el.type === "password"
+    || (/^(text|email|tel)$/.test(el.type) && (/username|email/.test(el.autocomplete || "")
+      || el.type === "email" || /user|login|email|mail|phone|identifier|account/i.test((el.name || "") + " " + (el.id || "")))));
+  const hint = (e) => {
+    if (!login(e.target)) return;
+    removeEventListener("focusin", hint, true);
+    try { wv.postMessage({ vzPwHint: true }); } catch {}
+  };
+  addEventListener("focusin", hint, true);
+})();"#;
+
+/// Изолированный мир скрипта паролей: свой глобальный объект, сайт его не видит и туда не пишет.
+const PW_WORLD: &str = "vervalivo-pw";
+/// Канал скрипта паролей к браузеру (`Runtime.addBinding`): есть только в мире `PW_WORLD`.
+const PW_BINDING: &str = "__vervalivoPw";
+
+/// Скрипт паролей на страницах сайтов (только верхний документ, только http/https): замечает
+/// вход, просит список у поля входа, заполняет по выбору в панели. Живёт в изолированном мире
+/// (`Page.addScriptToEvaluateOnNewDocument` с `worldName`): DOM общий, а переменные, канал к
+/// браузеру и функция подстановки — только его. Сайт не может ни прислать браузеру «вход» от
+/// имени скрипта, ни подсмотреть подстановку (раньше скрипт жил на странице и говорил с
+/// браузером через `chrome.webview`, общий с сайтом).
+const PASSWORD_SCRIPT: &str = r#"(() => {
+  if (window.top !== window || !/^https?:$/.test(location.protocol)) return;
+  const post = (m) => { try { globalThis.__vervalivoPw(JSON.stringify(m)); } catch {} };
   const shown = (e) => e && e.isConnected && e.getClientRects().length > 0 && !e.disabled && !e.readOnly;
   const passwordOf = (root) => [...(root || document).querySelectorAll("input[type=password]")].find(shown);
   const userBefore = (pw) => {
@@ -611,14 +670,17 @@ const PASSWORD_SCRIPT: &str = r#"(() => {
     const el = [...document.querySelectorAll("input")].find((i) => userLike(i) && i.value.trim());
     return el ? el.value.trim() : "";
   };
-  let sent = "";
+  // одно нажатие «Войти» шлёт и click, и submit: тот же вход за 3 с — один раз. Позже —
+  // снова (закрыли карточку «Сохранить?» крестиком и нажали «Войти» ещё раз)
+  let sent = "", sentAt = 0;
   const grab = (pw) => {
     if (!pw || !pw.value) return;
     const u = userBefore(pw);
     const name = (u && u.value.trim()) || filledUser() || lastUser;
     const key = name + "\n" + pw.value;
-    if (key === sent) return;
+    if (key === sent && Date.now() - sentAt < 3000) return;
     sent = key;
+    sentAt = Date.now();
     post({ kind: "seen", username: name, password: pw.value });
   };
   addEventListener("submit", (e) => grab(passwordOf(e.target)), true);
@@ -661,8 +723,10 @@ const PASSWORD_SCRIPT: &str = r#"(() => {
     el.dispatchEvent(new Event("input", { bubbles: true }));
     el.dispatchEvent(new Event("change", { bubbles: true }));
   };
-  wv.addEventListener("message", (e) => {
-    const f = e.data && e.data.vzPwFill;
+  // канал включился, когда человек уже стоял в поле: показать список сейчас
+  globalThis.__vzReady = () => { const el = document.activeElement; if (el && el !== document.body) offer(el); };
+  // подстановку зовёт браузер (`Runtime.evaluate` в этом мире), только после щелчка в панели
+  globalThis.__vzFill = (f) => {
     if (!f || !target) return;
     set(target.user, f.username);
     set(target.pw, f.password);
@@ -670,8 +734,9 @@ const PASSWORD_SCRIPT: &str = r#"(() => {
     open = false;
     skip = document.activeElement !== target.pw;
     sent = (target.user ? f.username : "") + "\n" + f.password;
+    sentAt = Date.now();
     target.pw.focus();
-  });
+  };
 })();"#;
 
 /// Окно кнопки расширения: правый край под кнопкой, верх — низ панели (экранные точки).
@@ -768,7 +833,13 @@ impl Browser {
             pw_offer: None,
             pw_filled: None,
             clip_seq: None,
+            ext_ready: Rc::default(),
+            close_after_download: Vec::new(),
+            pw_unlocked: None,
+            pw_auth_tab: None,
+            pw_no_windows: false,
             ext_ask: None,
+            cert_allowed: Rc::default(),
             sources: Vec::new(),
             ext_checked: false,
             started: Instant::now(),
@@ -934,16 +1005,19 @@ impl Browser {
             | Event::Changed(id)
             | Event::Loading(id, _)
             | Event::Loaded(id, _)
-            | Event::Failed(id, _)
+            | Event::Failed(id, _, _)
             | Event::Fullscreen(id)
             | Event::CloseRequested(id)
             | Event::Crashed(id)
             | Event::Suspended(id, _)
             | Event::Internal(id, _)
             | Event::Menu(id, _)
-            | Event::Password(id, _, _)
+            | Event::Password(id, _, _, _)
             | Event::FindChanged(id)
             | Event::StoreInstall(id)
+            | Event::PwHint(id)
+            | Event::PwWorld(id, _)
+            | Event::CertProceed(id, _)
             | Event::PageText(id, _)
             | Event::PageTranslated((id, _))
             | Event::Zoom(id) => self.window_of_tab(*id),
@@ -1278,14 +1352,24 @@ impl Browser {
 
     /// Скрипт паролей на странице: человек вошёл (`seen`), встал в поле входа (`focus`),
     /// ушёл из него (`blur`). Сайт — по адресу страницы от WebView2, не со слов страницы.
-    fn password_message(&mut self, tab: u32, url: &str, json: &str) {
+    fn password_message(&mut self, tab: u32, url: &str, mut json: String, context: i64) {
+        // в сообщении «вошёл» — пароль: исходный текст и разобранную копию затираем
+        let parsed = serde_json::from_str::<serde_json::Value>(&json);
+        crate::passwords::wipe(&mut json);
         let Some(origin) = crate::passwords::origin(url) else {
             return;
         };
-        let Ok(msg) = serde_json::from_str::<serde_json::Value>(json) else {
+        let Ok(mut msg) = parsed else {
             return;
         };
-        let msg = &msg["vzPw"];
+        // сайт из интернета, открытый мимо ошибки сертификата: может быть подменой — пароли там
+        // не сохраняем и не подставляем
+        if self.untrusted(&origin) {
+            return;
+        }
+        if let Some(t) = self.tab_mut(tab) {
+            t.pw_context = Some(context);
+        }
         match msg["kind"].as_str() {
             Some("user") => {
                 let username: String = msg["username"]
@@ -1314,13 +1398,21 @@ impl Browser {
                         }
                     }
                 }
-                let password: String = msg["password"]
-                    .as_str()
-                    .unwrap_or_default()
-                    .chars()
-                    .take(1000)
-                    .collect();
-                if self.passwords.should_offer(&origin, &username, &password) {
+                let password = match msg.get_mut("password") {
+                    Some(serde_json::Value::String(p)) => {
+                        let mut cut: String = p.chars().take(1000).collect();
+                        let secret = crate::passwords::Secret::new(&cut);
+                        crate::passwords::wipe(&mut cut);
+                        crate::passwords::wipe(p);
+                        secret
+                    }
+                    _ => crate::passwords::Secret::new(""),
+                };
+                if !password.is_empty()
+                    && self
+                        .passwords
+                        .should_offer(&origin, &username, &password.reveal())
+                {
                     self.pw_offer = Some((tab, origin, username, password));
                     self.panel_dirty = true;
                 }
@@ -1377,6 +1469,65 @@ impl Browser {
         }
     }
 
+    /// Открыт ли показ паролей: замок снят (5 минут после подтверждения) или его нет.
+    fn pw_open(&self) -> bool {
+        matches!(self.passwords.lock(), crate::passwords::Lock::Open)
+            || self
+                .pw_unlocked
+                .is_some_and(|t| t.elapsed() < Duration::from_secs(5 * 60))
+    }
+
+    /// Замок для страницы паролей: `windows` (и ещё не спрашивали), `own`, `open`, `setup`
+    /// (у Windows пароля нет — задать свой или пропустить).
+    fn lock_kind(&self) -> &'static str {
+        use crate::passwords::Lock;
+        match self.passwords.lock() {
+            Lock::Own { .. } => "own",
+            Lock::Open => "open",
+            Lock::Unknown if self.pw_no_windows => "setup",
+            Lock::Windows | Lock::Unknown => "windows",
+        }
+    }
+
+    /// Ответ окна Windows «это вы?» — странице паролей, которая спрашивала.
+    fn auth_done(&mut self, code: usize) {
+        use crate::passwords::Lock;
+        use crate::winauth::{CANCELLED, NO_WINDOWS_PASSWORD, VERIFIED};
+        let answer = match code {
+            VERIFIED => {
+                self.pw_unlocked = Some(Instant::now());
+                if matches!(self.passwords.lock(), Lock::Unknown) {
+                    self.passwords.set_lock(Lock::Windows);
+                }
+                serde_json::json!({ "unlocked": true })
+            }
+            NO_WINDOWS_PASSWORD if !matches!(self.passwords.lock(), Lock::Windows) => {
+                self.pw_no_windows = true;
+                serde_json::json!({ "locked": "setup" })
+            }
+            CANCELLED => serde_json::json!({ "authCancelled": true }),
+            _ => serde_json::json!({ "authFailed": true }),
+        };
+        let Some(tab) = self.pw_auth_tab.take() else {
+            return;
+        };
+        let Some(page) = self.tab(tab).and_then(|t| t.page.as_ref()) else {
+            return;
+        };
+        unsafe {
+            if pages::name(&source(&page.view)) == Some("passwords") {
+                let _ = page
+                    .view
+                    .PostWebMessageAsJson(&HSTRING::from(answer.to_string()));
+            }
+        }
+    }
+
+    /// Сайт из интернета, куда прошли мимо ошибки сертификата («Всё равно перейти»).
+    fn untrusted(&self, origin: &str) -> bool {
+        self.cert_allowed.borrow().contains(origin) && !crate::errors::is_local(origin)
+    }
+
     /// Выбрали учётную запись в списке под полем: отдать её странице, только если вкладка
     /// всё ещё на том же сайте.
     fn fill_password(&mut self, tab: u32, login: u32) {
@@ -1389,15 +1540,34 @@ impl Browser {
         };
         unsafe {
             let here = crate::passwords::origin(&source(&page.view));
-            if here.as_deref() != Some(login.origin.as_str()) {
+            if here.as_deref() != Some(login.origin.as_str()) || self.untrusted(&login.origin) {
                 return;
             }
-            let fill = serde_json::json!({
-                "vzPwFill": { "username": login.username, "password": login.password },
-            });
-            let _ = page
-                .view
-                .PostWebMessageAsJson(&HSTRING::from(fill.to_string()));
+            // подстановка — в изолированный мир скрипта паролей этого документа, не через
+            // общий со страницей `chrome.webview`
+            let Some(context) = self.tab(tab).and_then(|t| t.pw_context) else {
+                return;
+            };
+            // строки с паролем, что собираем сами, затираем после отправки
+            let wipe = crate::passwords::wipe;
+            let user = serde_json::to_string(&login.username).unwrap_or_default();
+            let mut pass = serde_json::to_string(&*login.password.reveal()).unwrap_or_default();
+            let mut expression = format!(
+                "globalThis.__vzFill && globalThis.__vzFill({{\"username\":{user},\"password\":{pass}}})"
+            );
+            wipe(&mut pass);
+            let mut quoted = serde_json::to_string(&expression).unwrap_or_default();
+            wipe(&mut expression);
+            let mut call = format!(
+                "{{\"expression\":{quoted},\"contextId\":{context},\"returnByValue\":true}}"
+            );
+            wipe(&mut quoted);
+            let _ = page.view.CallDevToolsProtocolMethod(
+                &HSTRING::from("Runtime.evaluate"),
+                &HSTRING::from(call.as_str()),
+                &CallDevToolsProtocolMethodCompletedHandler::create(Box::new(|_, _| Ok(()))),
+            );
+            wipe(&mut call);
             let _ = page
                 .controller
                 .MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
@@ -1557,12 +1727,19 @@ impl Browser {
                     }
                 }
             }
-            Event::Failed(id, status) => {
+            Event::Failed(id, status, target) => {
                 let ru = self.menu_words.borrow().ru;
                 if let Some(tab) = self.tab_mut(id) {
                     let Some(page) = &tab.page else { return };
                     unsafe {
                         let url = source(&page.view);
+                        // переход, ставший загрузкой (или отменённый), не сменил документ: во
+                        // вкладке всё ещё сайт — рисовать в него ошибку нельзя (так «Нет сети»
+                        // закрывала страницу, с которой качали). Пустой документ ошибки стоит
+                        // на том адресе, куда шли
+                        if !target.is_empty() && target != url {
+                            return;
+                        }
                         // при повторе WebView2 отдаёт «неизвестно»: причина та же, что была
                         let status = match &tab.last_error {
                             Some((u, s))
@@ -1667,8 +1844,11 @@ impl Browser {
                     }
                     let _ = deferral.Complete();
                 }
-                // вкладку открыли только ради загрузки (пустая, назад некуда) — станет новой
-                // вкладкой, как в Chrome она закрылась бы; загрузка идёт дальше
+                // вкладку открыли только ради загрузки (пустая, назад некуда): сразу закрыть её
+                // нельзя — WebView2 отменяет загрузку вместе с вкладкой (проверено 2026-12-06).
+                // Пока качается — новая вкладка, кончилась — закрывается сама, если ею не
+                // воспользовались (просьба 2026-12-01: пустые вкладки копились)
+                let mut later = false;
                 if let Some(page) = self.tab(tab).and_then(|t| t.page.as_ref().map(|p| (t, p))) {
                     unsafe {
                         let mut back = BOOL(0);
@@ -1676,12 +1856,18 @@ impl Browser {
                         if source(&page.1.view) == "about:blank" && !back.as_bool() {
                             page.0.allow_internal.set(true);
                             let _ = page.1.view.Navigate(&HSTRING::from(pages::NEW_TAB));
+                            later = self.tabs.len() > 1;
                         }
                     }
                 }
+                if later && !self.close_after_download.contains(&tab) {
+                    self.close_after_download.push(tab);
+                }
                 self.each_window(|b| b.panel_dirty = true);
             }
-            Event::Password(tab, url, json) => self.password_message(tab, &url, &json),
+            Event::Password(tab, url, json, context) => {
+                self.password_message(tab, &url, json, context)
+            }
             Event::Source(url, json) => {
                 let text = serde_json::from_str::<serde_json::Value>(&json)
                     .ok()
@@ -1703,6 +1889,7 @@ impl Browser {
                 if self.downloads.changed(id, state) {
                     self.each_window(|b| b.panel_dirty = true);
                 }
+                self.close_download_tabs();
             }
             Event::Activated(window) => {
                 if self.window == window {
@@ -1783,6 +1970,69 @@ impl Browser {
                 }
                 Err(e) => eprintln!("[vervalivo] перевод страницы: {e}"),
             },
+            Event::PwHint(tab) => {
+                if let Some(page) = self.tab(tab).and_then(|t| t.page.as_ref()) {
+                    if !page.pw_runtime.replace(true) {
+                        unsafe {
+                            let _ = page.view.CallDevToolsProtocolMethod(
+                                &HSTRING::from("Runtime.enable"),
+                                &HSTRING::from("{}"),
+                                &CallDevToolsProtocolMethodCompletedHandler::create(Box::new(
+                                    |_, _| Ok(()),
+                                )),
+                            );
+                        }
+                    }
+                }
+            }
+            Event::PwWorld(tab, context) => {
+                // мир скрипта паролей объявился (после `Runtime.enable` — и уже открытый): канал
+                // по имени мира ставится только в новые миры, в этот — по номеру; затем, если
+                // человек уже стоит в поле входа, — список сейчас
+                if let Some(page) = self.tab(tab).and_then(|t| t.page.as_ref()) {
+                    let bind = serde_json::json!({
+                        "name": PW_BINDING, "executionContextId": context,
+                    });
+                    let call = serde_json::json!({
+                        "expression": "globalThis.__vzReady && globalThis.__vzReady()",
+                        "contextId": context,
+                    });
+                    unsafe {
+                        let _ = page.view.CallDevToolsProtocolMethod(
+                            &HSTRING::from("Runtime.addBinding"),
+                            &HSTRING::from(bind.to_string()),
+                            &CallDevToolsProtocolMethodCompletedHandler::create(Box::new(
+                                |_, _| Ok(()),
+                            )),
+                        );
+                        let _ = page.view.CallDevToolsProtocolMethod(
+                            &HSTRING::from("Runtime.evaluate"),
+                            &HSTRING::from(call.to_string()),
+                            &CallDevToolsProtocolMethodCompletedHandler::create(Box::new(
+                                |_, _| Ok(()),
+                            )),
+                        );
+                    }
+                }
+            }
+            Event::CertProceed(tab, url) => {
+                // только с нашей страницы ошибки сертификата этого же адреса и только для
+                // адресов этого компьютера и домашней сети
+                let Some(t) = self.tab(tab) else { return };
+                let ok = t
+                    .last_error
+                    .as_ref()
+                    .is_some_and(|(u, s)| *u == url && crate::errors::can_proceed(*s, u));
+                let Some(origin) = crate::passwords::origin(&url).filter(|_| ok) else {
+                    return;
+                };
+                self.cert_allowed.borrow_mut().insert(origin);
+                if let Some(page) = self.tab(tab).and_then(|t| t.page.as_ref()) {
+                    unsafe {
+                        let _ = page.view.Navigate(&HSTRING::from(url));
+                    }
+                }
+            }
             Event::StoreInstall(tab) => {
                 if tab == self.active {
                     // кнопка на панели — тоже «Установка…», как после нажатия на неё
@@ -1907,7 +2157,17 @@ impl Browser {
             }
             Event::Adopt => self.adopt_request(),
             Event::StuckCheck => self.check_stuck(),
-            Event::NameAudio => self.name_audio(),
+            Event::NameAudio => {
+                if self.audible() {
+                    self.name_audio();
+                } else {
+                    unsafe {
+                        let _ = KillTimer(Some(self.host), MIXER_TIMER);
+                    }
+                }
+            }
+            Event::ExtensionsReady => self.extensions_ready(),
+            Event::Auth(code) => self.auth_done(code),
             Event::ClearClipboard => {
                 if let Some(seq) = self.clip_seq.take() {
                     crate::clip::clear_if_unchanged(self.host, seq);
@@ -2029,6 +2289,7 @@ impl Browser {
             group: None,
             last_error: None,
             back_to: None,
+            pw_context: None,
         }
     }
 
@@ -2091,6 +2352,7 @@ impl Browser {
             group: None,
             last_error: None,
             back_to: None,
+            pw_context: None,
         };
         let at = after.map_or(self.tabs.len(), |i| (i + 1).min(self.tabs.len()));
         self.tabs.insert(at, tab);
@@ -2146,6 +2408,8 @@ impl Browser {
         let queue = self.queue.clone();
         let env = self.env.clone();
         let words = self.menu_words.clone();
+        let cert_allowed = self.cert_allowed.clone();
+        let ext_ready = self.ext_ready.clone();
         let Some(tab) = self.tab_mut(id) else {
             // вкладку закрыли, пока она создавалась
             if let Some(c) = controller {
@@ -2173,7 +2437,14 @@ impl Browser {
                 if let Ok(c2) = controller.cast::<ICoreWebView2Controller2>() {
                     c2.SetDefaultBackgroundColor(background)?;
                 }
-                wire_page(id, &view, &queue, &env, tab.allow_internal.clone())?;
+                wire_page(
+                    id,
+                    &view,
+                    &queue,
+                    &env,
+                    tab.allow_internal.clone(),
+                    cert_allowed.clone(),
+                )?;
                 wire_menu(id, &view, &queue, &env, words)?;
                 remember_target(&view, &queue);
                 listen_keys(&controller, &queue)?;
@@ -2216,15 +2487,22 @@ impl Browser {
                 // без адреса (window.open) переходит сама страница — отдавать нечего
                 let navigated = Rc::new(Cell::new(url.is_none()));
                 let done = navigated.clone();
-                let handler = AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(
-                    Box::new(move |_, _| {
+                // расширения запуска ещё встают — адрес ждёт их (`ExtensionsReady`)
+                let first_url: Rc<RefCell<Option<String>>> = Rc::default();
+                let waiting = first_url.clone();
+                let ready = ext_ready.clone();
+                let handler =
+                    CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |_, _| {
                         if let Some(url) = url.take().filter(|_| !done.get()) {
-                            done.set(true);
-                            v.Navigate(&HSTRING::from(url))?;
+                            if ready.get() {
+                                done.set(true);
+                                v.Navigate(&HSTRING::from(url))?;
+                            } else {
+                                *waiting.borrow_mut() = Some(url);
+                            }
                         }
                         Ok(())
-                    }),
-                );
+                    }));
                 view.AddScriptToExecuteOnDocumentCreated(
                     &HSTRING::from(STORE_SCRIPT),
                     &AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(
@@ -2232,13 +2510,43 @@ impl Browser {
                     )),
                 )?;
                 view.AddScriptToExecuteOnDocumentCreated(
-                    &HSTRING::from(PASSWORD_SCRIPT),
+                    &HSTRING::from(PW_HINT_SCRIPT),
+                    &AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(
+                        |_, _| Ok(()),
+                    )),
+                )?;
+                // скрипт паролей — в своём мире и со своим каналом; переход — когда он встал
+                // (команды CDP одной вкладки выполняются по порядку). Без `Page.enable` мир
+                // не создаётся (проверено 2026-12-06)
+                let nothing =
+                    || CallDevToolsProtocolMethodCompletedHandler::create(Box::new(|_, _| Ok(())));
+                view.CallDevToolsProtocolMethod(
+                    &HSTRING::from("Page.enable"),
+                    &HSTRING::from("{}"),
+                    &nothing(),
+                )?;
+                let binding = serde_json::json!({
+                    "name": PW_BINDING, "executionContextName": PW_WORLD,
+                });
+                view.CallDevToolsProtocolMethod(
+                    &HSTRING::from("Runtime.addBinding"),
+                    &HSTRING::from(binding.to_string()),
+                    &nothing(),
+                )?;
+                let script = serde_json::json!({
+                    "source": PASSWORD_SCRIPT, "worldName": PW_WORLD,
+                });
+                view.CallDevToolsProtocolMethod(
+                    &HSTRING::from("Page.addScriptToEvaluateOnNewDocument"),
+                    &HSTRING::from(script.to_string()),
                     &handler,
                 )?;
                 Ok(Page {
                     controller,
                     view,
+                    first_url,
                     navigated,
+                    pw_runtime: Cell::new(false),
                 })
             })()
         };
@@ -2874,21 +3182,74 @@ impl Browser {
         }
     }
 
-    /// Сессии звука наших процессов WebView2 — «Vervalivo» со своим значком в микшере.
-    fn name_audio(&self) {
-        let mut pid = 0u32;
-        if unsafe { self.chrome_view.BrowserProcessId(&mut pid) }.is_ok() {
-            crate::mixer::name_sessions(pid);
+    /// Вкладки, открытые только ради загрузки: загрузка кончилась, а вкладка так и осталась
+    /// новой — закрыть.
+    fn close_download_tabs(&mut self) {
+        if self.close_after_download.is_empty() {
+            return;
+        }
+        let busy = self.downloads.busy_tabs();
+        let (done, waiting): (Vec<u32>, Vec<u32>) = std::mem::take(&mut self.close_after_download)
+            .into_iter()
+            .partition(|id| !busy.contains(id));
+        self.close_after_download = waiting;
+        for id in done {
+            let unused = self.tab(id).is_some_and(|t| pages::is_blank(&t.url));
+            if unused && self.tabs.len() > 1 {
+                self.close_tab(id);
+            }
         }
     }
 
-    /// Раз в 30 секунд: долго невидимые вкладки без звука засыпают, сессия пишется на диск.
-    fn tick(&mut self) {
-        if std::mem::take(&mut self.session_dirty) {
-            self.save_session();
+    /// Расширения запуска встали: отдать вкладкам их первые адреса.
+    fn extensions_ready(&mut self) {
+        if self.ext_ready.replace(true) {
+            return;
         }
-        // звук играет — подписи в микшере на месте (новая сессия появляется, например, когда
-        // служба звука WebView2 перезапустилась)
+        unsafe {
+            let _ = KillTimer(Some(self.host), EXT_READY_TIMER);
+        }
+        self.each_window(|b| {
+            let pages = b
+                .tabs
+                .iter()
+                .chain(b.stash.iter().flat_map(|s| s.tabs.iter()))
+                .filter_map(|t| t.page.as_ref());
+            for page in pages {
+                if let Some(url) = page.first_url.borrow_mut().take() {
+                    if !page.navigated.replace(true) {
+                        unsafe {
+                            let _ = page.view.Navigate(&HSTRING::from(url));
+                        }
+                    }
+                }
+            }
+        });
+    }
+
+    /// Сессии звука наших процессов WebView2 — «Vervalivo» со своим значком в микшере.
+    /// Пока звук играет — раз в 2 с (`MIXER_TIMER`): новая сессия (наушники, другое
+    /// устройство) получает имя и громкость сразу, а не через полминуты.
+    fn name_audio(&mut self) {
+        let mut pid = 0u32;
+        if unsafe { self.chrome_view.BrowserProcessId(&mut pid) }.is_err() {
+            return;
+        }
+        let now = crate::mixer::name_sessions(pid, self.settings.mixer_volume);
+        if let Some(level) = now {
+            let changed = self
+                .settings
+                .mixer_volume
+                .is_none_or(|old| (old - level).abs() > 0.005);
+            if changed {
+                self.settings.mixer_volume = Some(level);
+                self.settings.save(&self.session_dir);
+            }
+        }
+    }
+
+    /// Звучит ли хоть одна вкладка в каком-нибудь окне.
+    fn audible(&mut self) -> bool {
         let mut audible = false;
         self.each_window(|b| {
             audible |= b
@@ -2897,13 +3258,27 @@ impl Browser {
                 .chain(b.stash.iter().flat_map(|s| s.tabs.iter()))
                 .any(|t| t.audio);
         });
-        if audible {
+        audible
+    }
+
+    /// Раз в 30 секунд: долго невидимые вкладки без звука засыпают, сессия пишется на диск.
+    fn tick(&mut self) {
+        if std::mem::take(&mut self.session_dirty) {
+            self.save_session();
+        }
+        // звук играет — подписи в микшере на месте, опрос раз в 2 с идёт (перезапуск после
+        // того, как его остановили между звуками)
+        if self.audible() {
             self.name_audio();
+            unsafe {
+                let _ = SetTimer(Some(self.host), MIXER_TIMER, 2000, None);
+            }
         }
         // загрузки, о конце которых WebView2 не сообщил (вкладку закрыли, усыпили)
         if self.downloads.refresh() {
             self.each_window(|b| b.panel_dirty = true);
         }
+        self.close_download_tabs();
         // памяти мало (занято 85 % и больше) — уснувшие вкладки выгружаем сразу, не ждём срока
         let tight = memory_load().is_some_and(|load| load >= TIGHT_MEMORY);
         self.each_window(|b| b.tick_window(tight));
@@ -3295,6 +3670,7 @@ impl Browser {
                 if self.downloads.refresh() {
                     self.each_window(|b| b.panel_dirty = true);
                 }
+                self.close_download_tabs();
             }
             Some("dl") => {
                 if let (Some(id), Some(action)) = (id, msg["action"].as_str()) {
@@ -3325,7 +3701,9 @@ impl Browser {
             Some("pwSave") => {
                 if let Some((_, origin, username, password)) = self.pw_offer.take() {
                     match msg["action"].as_str() {
-                        Some("save") => self.passwords.store(&origin, &username, &password),
+                        Some("save") => {
+                            self.passwords.store(&origin, &username, &password.reveal())
+                        }
                         Some("never") => self.passwords.never(&origin),
                         _ => {}
                     }
@@ -4007,6 +4385,11 @@ impl Browser {
             let url = tab.url.clone();
             let empty = unsafe { source(&page.view) } == "about:blank";
             let started = page.navigated.get();
+            if !started && !self.ext_ready.get() {
+                // ждёт расширения запуска: переход отдаст `ExtensionsReady`
+                self.stuck.push((id, now + Duration::from_secs(1)));
+                continue;
+            }
             let last_check = !self.stuck.iter().any(|s| s.0 == id);
             if empty && url.starts_with("http") && (!started || last_check) {
                 page.navigated.set(true);
@@ -5138,6 +5521,12 @@ impl Browser {
                 }
                 return;
             }
+            Some("changes") => {
+                let list: serde_json::Value =
+                    serde_json::from_str(pages::CHANGES).unwrap_or_default();
+                reply(serde_json::json!({ "changes": list, "current": env!("CARGO_PKG_VERSION") }));
+                return;
+            }
             Some("settings") => {
                 let engines: Vec<_> = ENGINES
                     .iter()
@@ -5318,13 +5707,68 @@ impl Browser {
                 }
                 return;
             }
+            Some("passwordLock") => {
+                reply(serde_json::json!({ "lock": self.lock_kind(), "open": self.pw_open() }));
+                return;
+            }
+            // показать или скопировать — только при открытом замке; иначе странице «закрыто»,
+            // она спросит Windows (или свой пароль) и повторит
+            Some("passwordReveal" | "passwordCopy") if !self.pw_open() => {
+                reply(serde_json::json!({ "locked": self.lock_kind() }));
+                return;
+            }
+            Some("passwordUnlock") => {
+                // окно Windows (Hello или пароль учётной записи); ответ — `Event::Auth`
+                if !matches!(self.passwords.lock(), crate::passwords::Lock::Own { .. }) {
+                    self.pw_auth_tab = Some(id);
+                    let ru = self.menu_words.borrow().ru;
+                    crate::winauth::verify(self.window, self.host, ru);
+                }
+                return;
+            }
+            Some("passwordUnlockOwn") => {
+                let mut typed = msg["password"].as_str().unwrap_or_default().to_string();
+                let ok = self.passwords.check_own(&typed);
+                crate::passwords::wipe(&mut typed);
+                if ok {
+                    self.pw_unlocked = Some(Instant::now());
+                }
+                reply(serde_json::json!({ if ok { "unlocked" } else { "authFailed" }: true }));
+                return;
+            }
+            Some("passwordSetOwn" | "passwordSkipOwn" | "passwordClearOwn") => {
+                // свой пароль — только если у Windows пароля нет (узнали в этот запуск) или
+                // замок уже открыт и он не Windows: иначе так обошли бы проверку Windows
+                use crate::passwords::Lock;
+                let windows = matches!(self.passwords.lock(), Lock::Windows);
+                let allowed = self.pw_no_windows || (self.pw_open() && !windows);
+                if allowed {
+                    let mut typed = msg["password"].as_str().unwrap_or_default().to_string();
+                    let ok = match cmd {
+                        "passwordSetOwn" if typed.chars().count() >= 4 => {
+                            self.passwords.set_own(&typed)
+                        }
+                        "passwordSetOwn" => false,
+                        _ => {
+                            self.passwords.set_lock(Lock::Open);
+                            true
+                        }
+                    };
+                    crate::passwords::wipe(&mut typed);
+                    if ok {
+                        self.pw_unlocked = Some(Instant::now());
+                    }
+                }
+                reply(serde_json::json!({ "lock": self.lock_kind(), "open": self.pw_open() }));
+                return;
+            }
             Some("passwordReveal") => {
                 if let Some(login) = msg["id"]
                     .as_u64()
                     .and_then(|i| self.passwords.get(i as u32))
                 {
                     reply(serde_json::json!({
-                        "revealed": { "id": login.id, "password": login.password },
+                        "revealed": { "id": login.id, "password": &*login.password.reveal() },
                     }));
                 }
                 return;
@@ -5334,7 +5778,9 @@ impl Browser {
                 let seq = msg["id"]
                     .as_u64()
                     .and_then(|i| self.passwords.get(i as u32))
-                    .and_then(|login| crate::clip::copy_secret(self.host, &login.password));
+                    .and_then(|login| {
+                        crate::clip::copy_secret(self.host, &login.password.reveal())
+                    });
                 if seq.is_some() {
                     self.clip_seq = seq;
                     unsafe {
@@ -6554,8 +7000,87 @@ unsafe fn wire_page(
     queue: &Rc<Queue>,
     env: &ICoreWebView2Environment,
     allow_internal: Rc<Cell<bool>>,
+    cert_allowed: Rc<RefCell<HashSet<String>>>,
 ) -> WinResult<()> {
     let mut token = 0i64;
+    // ошибка сертификата: пропускаем только там, где человек сам нажал «Всё равно перейти»
+    // (своя страница ошибки, адреса этого компьютера и домашней сети); иначе — как обычно,
+    // переход не удаётся и рисуется своя страница ошибки
+    if let Ok(v14) = view.cast::<ICoreWebView2_14>() {
+        v14.add_ServerCertificateErrorDetected(
+            &ServerCertificateErrorDetectedEventHandler::create(Box::new(move |_, args| {
+                let Some(args) = args else { return Ok(()) };
+                let mut uri = PWSTR::null();
+                args.RequestUri(&mut uri)?;
+                let origin = crate::passwords::origin(&take_pwstr(uri));
+                if origin.is_some_and(|o| cert_allowed.borrow().contains(&o)) {
+                    args.SetAction(COREWEBVIEW2_SERVER_CERTIFICATE_ERROR_ACTION_ALWAYS_ALLOW)?;
+                }
+                Ok(())
+            })),
+            &mut token,
+        )?;
+    }
+    // сообщения скрипта паролей — только из его изолированного мира (канал `PW_BINDING`
+    // есть только там); сайт берём у WebView2, не со слов страницы
+    if let Ok(receiver) =
+        view.GetDevToolsProtocolEventReceiver(&HSTRING::from("Runtime.bindingCalled"))
+    {
+        let q = queue.clone();
+        receiver.add_DevToolsProtocolEventReceived(
+            &DevToolsProtocolEventReceivedEventHandler::create(Box::new(move |sender, args| {
+                let (Some(view), Some(args)) = (sender, args) else {
+                    return Ok(());
+                };
+                let mut raw = PWSTR::null();
+                args.ParameterObjectAsJson(&mut raw)?;
+                let Ok(call) = serde_json::from_str::<serde_json::Value>(&take_pwstr(raw)) else {
+                    return Ok(());
+                };
+                let payload = call["payload"].as_str().unwrap_or_default();
+                let context = call["executionContextId"].as_i64().unwrap_or(0);
+                if call["name"] == PW_BINDING && payload.len() < 8192 && context != 0 {
+                    q.push(Event::Password(
+                        id,
+                        source(&view),
+                        payload.to_string(),
+                        context,
+                    ));
+                }
+                Ok(())
+            })),
+            &mut token,
+        )?;
+    }
+    if let Ok(receiver) =
+        view.GetDevToolsProtocolEventReceiver(&HSTRING::from("Runtime.executionContextCreated"))
+    {
+        let q = queue.clone();
+        receiver.add_DevToolsProtocolEventReceived(
+            &DevToolsProtocolEventReceivedEventHandler::create(Box::new(move |_, args| {
+                let Some(args) = args else { return Ok(()) };
+                let mut raw = PWSTR::null();
+                args.ParameterObjectAsJson(&mut raw)?;
+                let raw = take_pwstr(raw);
+                // дёшево отсеять: событий много (каждый документ и рамка)
+                if raw.contains(PW_WORLD) {
+                    if let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) {
+                        let context = &v["context"];
+                        if context["name"] == PW_WORLD {
+                            if let Some(n) = context["id"].as_i64() {
+                                q.push(Event::PwWorld(id, n));
+                            }
+                        }
+                    }
+                }
+                Ok(())
+            })),
+            &mut token,
+        )?;
+    }
+    // куда шли последние переходы (номер перехода → адрес): по нему видно, сменился ли документ
+    let targets: Rc<RefCell<Vec<(u64, String)>>> = Rc::default();
+    let started = targets.clone();
     // на свои страницы сайт сам не уходит: только наш переход, переход со своей же страницы,
     // назад-вперёд и обновление
     let q = queue.clone();
@@ -6566,7 +7091,17 @@ unsafe fn wire_page(
             };
             let mut uri = PWSTR::null();
             args.Uri(&mut uri)?;
-            if pages::is_internal(&take_pwstr(uri)) && !allow_internal.replace(false) {
+            let uri = take_pwstr(uri);
+            let mut nav = 0u64;
+            if args.NavigationId(&mut nav).is_ok() {
+                let mut list = started.borrow_mut();
+                list.retain(|(n, _)| *n != nav);
+                list.push((nav, uri.clone()));
+                if list.len() > 8 {
+                    list.remove(0);
+                }
+            }
+            if pages::is_internal(&uri) && !allow_internal.replace(false) {
                 let mut kind = COREWEBVIEW2_NAVIGATION_KIND::default();
                 if let Ok(a3) = args.cast::<ICoreWebView2NavigationStartingEventArgs3>() {
                     let _ = a3.NavigationKind(&mut kind);
@@ -6608,12 +7143,16 @@ unsafe fn wire_page(
             let mut json = PWSTR::null();
             args.WebMessageAsJson(&mut json)?;
             let json = take_pwstr(json);
-            // говорить с браузером могут только свои страницы; сайты — только скрипт паролей,
-            // и браузер сам знает, с какого сайта сообщение (адрес от WebView2)
+            // говорить с браузером могут только свои страницы; сайты — ничего, кроме кнопок
+            // магазина и своей страницы ошибки сертификата (обе проверяются при разборе).
+            // Скрипт паролей говорит своим каналом из изолированного мира (`PW_BINDING`)
             if pages::is_internal(&src) {
                 q.push(Event::Internal(id, json));
-            } else if json.len() < 8192 && json.starts_with(r#"{"vzPw":"#) {
-                q.push(Event::Password(id, src, json));
+            } else if json == r#"{"vzPwHint":true}"# {
+                q.push(Event::PwHint(id));
+            } else if json == r#"{"vzCertProceed":true}"# {
+                // проверка — в разборе: вкладка стоит на своей странице ошибки сертификата
+                q.push(Event::CertProceed(id, src));
             } else if json == r#"{"vzStore":"install"}"# && crate::store::store_id(&src).is_some() {
                 // кнопка «Установить» самого магазина, и только на странице расширения
                 q.push(Event::StoreInstall(id));
@@ -6671,7 +7210,16 @@ unsafe fn wire_page(
             let download = status == COREWEBVIEW2_WEB_ERROR_STATUS_CONNECTION_ABORTED
                 && (200..300).contains(&http);
             if !ok.as_bool() && !download && crate::errors::shown(status) {
-                q.push(Event::Failed(id, status));
+                let mut nav = 0u64;
+                let target = args
+                    .as_ref()
+                    .filter(|a| a.NavigationId(&mut nav).is_ok())
+                    .and_then(|_| {
+                        let list = targets.borrow();
+                        list.iter().find(|(n, _)| *n == nav).map(|(_, u)| u.clone())
+                    })
+                    .unwrap_or_default();
+                q.push(Event::Failed(id, status, target));
             }
             Ok(())
         })),

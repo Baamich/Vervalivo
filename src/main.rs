@@ -32,6 +32,7 @@ mod store;
 mod themes;
 mod tiles;
 mod update;
+mod winauth;
 mod window;
 
 use std::cell::RefCell;
@@ -92,7 +93,9 @@ fn run() -> Result<(), String> {
         return Ok(());
     }
     // мы единственный экземпляр, но WebView2 прошлого запуска может ещё закрываться
-    single::wait_webview(&root.join("Profile"));
+    let profile_dir = root.join("Profile");
+    single::wait_webview(&profile_dir);
+    single::reap_crashpad(&profile_dir);
     let data_dir = root.join("Profile").to_string_lossy().into_owned();
     let restore = session::load(&root).unwrap_or_default();
     session::backup(&root, &restore);
@@ -122,6 +125,8 @@ fn run() -> Result<(), String> {
     wake();
     unsafe {
         SetTimer(Some(host), TICK, 30_000, None);
+        // расширения запуска не ответили за 4 с — вкладки грузятся без них
+        SetTimer(Some(host), browser::EXT_READY_TIMER, 4_000, None);
         cover::watch();
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {
@@ -129,6 +134,8 @@ fn run() -> Result<(), String> {
             DispatchMessageW(&msg);
         }
     }
+    // движок уже закрылся (`quit_after_browser`): его сторож падений остался бы висеть
+    single::reap_crashpad(&profile_dir);
     Ok(())
 }
 
@@ -405,6 +412,11 @@ extern "system" fn window_proc(window: HWND, msg: u32, wparam: WPARAM, lparam: L
             push(Event::Update(*boxed));
             LRESULT(0)
         }
+        winauth::WM_AUTH => {
+            // окно Windows «это вы?» ответило (`winauth`)
+            push(Event::Auth(wparam.0));
+            LRESULT(0)
+        }
         browser::WM_TRANSLATED => {
             // поток перевода страницы отдал результат
             let boxed = unsafe { Box::from_raw(lparam.0 as *mut browser::PageTranslated) };
@@ -452,6 +464,13 @@ extern "system" fn window_proc(window: HWND, msg: u32, wparam: WPARAM, lparam: L
             push(Event::StuckCheck);
             LRESULT(0)
         }
+        WM_TIMER if wparam.0 == browser::EXT_READY_TIMER => {
+            unsafe {
+                let _ = KillTimer(Some(window), browser::EXT_READY_TIMER);
+            }
+            push(Event::ExtensionsReady);
+            LRESULT(0)
+        }
         WM_TIMER if wparam.0 == browser::CLIP_TIMER => {
             unsafe {
                 let _ = KillTimer(Some(window), browser::CLIP_TIMER);
@@ -460,9 +479,7 @@ extern "system" fn window_proc(window: HWND, msg: u32, wparam: WPARAM, lparam: L
             LRESULT(0)
         }
         WM_TIMER if wparam.0 == browser::MIXER_TIMER => {
-            unsafe {
-                let _ = KillTimer(Some(window), browser::MIXER_TIMER);
-            }
+            // повторяется, пока звук играет: останавливает сам браузер
             push(Event::NameAudio);
             LRESULT(0)
         }

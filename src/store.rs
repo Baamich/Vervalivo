@@ -122,6 +122,179 @@ pub fn crx_keys(data: &[u8]) -> Vec<&[u8]> {
     }
 }
 
+/// DER ECDSA (`SEQUENCE { INTEGER r, INTEGER s }`) → r‖s по 32 байта, как ждёт CNG.
+fn ecdsa_raw(der: &[u8]) -> Option<Vec<u8>> {
+    let body = match der {
+        [0x30, len, rest @ ..] if usize::from(*len) == rest.len() && *len < 0x80 => rest,
+        _ => return None,
+    };
+    let int = |data: &[u8]| -> Option<(Vec<u8>, usize)> {
+        let [0x02, len, rest @ ..] = data else {
+            return None;
+        };
+        let len = usize::from(*len);
+        let mut value = rest.get(..len)?;
+        while value.len() > 32 && value[0] == 0 {
+            value = &value[1..];
+        }
+        if value.len() > 32 {
+            return None;
+        }
+        let mut out = vec![0u8; 32 - value.len()];
+        out.extend_from_slice(value);
+        Some((out, 2 + len))
+    };
+    let (mut r, used) = int(body)?;
+    let (s, used2) = int(&body[used..])?;
+    (used + used2 == body.len()).then(|| {
+        r.extend(s);
+        r
+    })
+}
+
+/// Проверить подпись SHA-256 открытым ключом в DER (`SubjectPublicKeyInfo`): RSA PKCS#1 v1.5 или
+/// ECDSA P-256 (подпись в DER). CNG и CryptoAPI Windows, без своих криптобиблиотек.
+fn verify_spki(spki: &[u8], message: &[u8], signature: &[u8], ecdsa: bool) -> bool {
+    use windows::Win32::Security::Cryptography::{
+        BCryptDestroyKey, BCryptVerifySignature, CryptDecodeObjectEx, CryptImportPublicKeyInfoEx2,
+        BCRYPT_FLAGS, BCRYPT_KEY_HANDLE, BCRYPT_PAD_PKCS1, BCRYPT_PKCS1_PADDING_INFO,
+        BCRYPT_SHA256_ALGORITHM, CERT_PUBLIC_KEY_INFO, CRYPT_IMPORT_PUBLIC_KEY_FLAGS,
+        X509_ASN_ENCODING, X509_PUBLIC_KEY_INFO,
+    };
+    let Some(hash) = crate::update::sha256_bytes(message) else {
+        return false;
+    };
+    let signature = if ecdsa {
+        match ecdsa_raw(signature) {
+            Some(raw) => raw,
+            None => return false,
+        }
+    } else {
+        signature.to_vec()
+    };
+    unsafe {
+        // разобранный ключ указывает внутрь своего же буфера: буфер выровнен под указатели
+        let mut size = 0u32;
+        if CryptDecodeObjectEx(
+            X509_ASN_ENCODING,
+            X509_PUBLIC_KEY_INFO,
+            spki,
+            0,
+            None,
+            None,
+            &mut size,
+        )
+        .is_err()
+        {
+            return false;
+        }
+        let mut buf = vec![0u64; (size as usize).div_ceil(8)];
+        if CryptDecodeObjectEx(
+            X509_ASN_ENCODING,
+            X509_PUBLIC_KEY_INFO,
+            spki,
+            0,
+            None,
+            Some(buf.as_mut_ptr() as *mut _),
+            &mut size,
+        )
+        .is_err()
+        {
+            return false;
+        }
+        let info = buf.as_ptr() as *const CERT_PUBLIC_KEY_INFO;
+        let mut key = BCRYPT_KEY_HANDLE::default();
+        if CryptImportPublicKeyInfoEx2(
+            X509_ASN_ENCODING,
+            info,
+            CRYPT_IMPORT_PUBLIC_KEY_FLAGS(0),
+            None,
+            &mut key,
+        )
+        .is_err()
+        {
+            return false;
+        }
+        let ok = if ecdsa {
+            BCryptVerifySignature(key, None, &hash, &signature, BCRYPT_FLAGS(0)).is_ok()
+        } else {
+            let padding = BCRYPT_PKCS1_PADDING_INFO {
+                pszAlgId: BCRYPT_SHA256_ALGORITHM,
+            };
+            BCryptVerifySignature(
+                key,
+                Some(&padding as *const _ as *const _),
+                &hash,
+                &signature,
+                BCRYPT_PAD_PKCS1,
+            )
+            .is_ok()
+        };
+        let _ = BCryptDestroyKey(key);
+        ok
+    }
+}
+
+/// Подпись пакета CRX3 — до распаковки. Подписано: `"CRX3 SignedData\0"`, длина
+/// `signed_header_data` (4 байта LE), сам `signed_header_data` и ZIP. Нужно: в
+/// `signed_header_data` номер пакета — тот, что просили; среди подписей есть подпись ключом,
+/// из которого получается этот номер (ключ разработчика); и все подписи пакета верны (так же
+/// требует Chrome). Тогда содержимое ZIP — ровно то, что подписал владелец расширения.
+pub fn crx3_verified(data: &[u8], id: &str) -> Result<(), &'static str> {
+    let u32_at = |i: usize| -> Option<usize> {
+        Some(u32::from_le_bytes(data.get(i..i + 4)?.try_into().ok()?) as usize)
+    };
+    if data.get(..4) != Some(b"Cr24") || u32_at(4) != Some(3) {
+        return Err("не пакет CRX3");
+    }
+    let len = u32_at(8).ok_or("обрезанный пакет")?;
+    let header = data.get(12..12 + len).ok_or("обрезанный пакет")?;
+    let archive = &data[12 + len..];
+    let fields = len_fields(header);
+    // SignedData: поле 1 — номер пакета, 16 байт (буквы a–p — его половинки байтов)
+    let signed = fields
+        .iter()
+        .find(|(f, _)| *f == 10000)
+        .map(|(_, v)| *v)
+        .ok_or("нет подписанных данных")?;
+    let crx_id = len_fields(signed)
+        .into_iter()
+        .find(|(f, _)| *f == 1)
+        .map(|(_, v)| v)
+        .filter(|v| v.len() == 16)
+        .ok_or("нет номера пакета")?;
+    let crx_letters: String = crx_id
+        .iter()
+        .flat_map(|b| [b >> 4, b & 15])
+        .map(|n| (b'a' + n) as char)
+        .collect();
+    if crx_letters != id {
+        return Err("пакет чужого расширения");
+    }
+    let mut message = b"CRX3 SignedData\0".to_vec();
+    message.extend_from_slice(&(signed.len() as u32).to_le_bytes());
+    message.extend_from_slice(signed);
+    message.extend_from_slice(archive);
+    let mut developer = false;
+    let mut count = 0;
+    for (field, proof) in fields.iter().filter(|(f, _)| *f == 2 || *f == 3) {
+        let parts = len_fields(proof);
+        let get = |n: u64| parts.iter().find(|(f, _)| *f == n).map(|(_, v)| *v);
+        let (Some(key), Some(signature)) = (get(1), get(2)) else {
+            return Err("подпись без ключа");
+        };
+        if !verify_spki(key, &message, signature, *field == 3) {
+            return Err("подпись пакета не сходится");
+        }
+        count += 1;
+        developer |= id_of_key(key).as_deref() == Some(id);
+    }
+    if count == 0 || !developer {
+        return Err("нет подписи разработчика");
+    }
+    Ok(())
+}
+
 /// Ключ пакета, который даёт ровно номер `id` из магазина, — для `"key"` в manifest.json.
 /// С ним у распакованного расширения тот же номер, что в магазине и у Chrome: расширения,
 /// которые сверяют свой номер с сервером (Urban VPN), работают, а данные не теряются при переезде.
@@ -469,7 +642,7 @@ fn install_to(id: &str, browser_version: &str, target: &Path) -> Result<PathBuf,
     let crx = temp.join("ext.crx");
     let url = format!(
         "https://clients2.google.com/service/update2/crx?response=redirect&prodversion={browser_version}\
-         &acceptformat=crx2,crx3&x=id%3D{id}%26installsource%3Dondemand%26uc"
+         &acceptformat=crx3&x=id%3D{id}%26installsource%3Dondemand%26uc"
     );
     let status = Command::new("curl.exe")
         .args([
@@ -489,6 +662,11 @@ fn install_to(id: &str, browser_version: &str, target: &Path) -> Result<PathBuf,
         return Err(format!("загрузка не удалась ({status})"));
     }
     let data = std::fs::read(&crx).map_err(|e| e.to_string())?;
+    // подпись — до распаковки: и установка, и обновления расширений идут здесь
+    if let Err(e) = crx3_verified(&data, id) {
+        let _ = std::fs::remove_dir_all(&temp);
+        return Err(format!("пакет не прошёл проверку подписи: {e}"));
+    }
     let zip = crx_zip(&data).ok_or("это не пакет расширения")?;
     let zip_path = temp.join("ext.zip");
     std::fs::write(&zip_path, zip).map_err(|e| e.to_string())?;
@@ -557,6 +735,192 @@ mod tests {
             "permissions": ["not a pattern", 5],
         }));
         assert_eq!(p, Perms::default());
+    }
+
+    /// Ключ CNG для подписи тестового пакета: (ключ, открытый ключ в DER).
+    unsafe fn test_key(
+        ecdsa: bool,
+    ) -> (
+        windows::Win32::Security::Cryptography::BCRYPT_KEY_HANDLE,
+        Vec<u8>,
+    ) {
+        use windows::Win32::Security::Cryptography::*;
+        let mut key = BCRYPT_KEY_HANDLE::default();
+        let (alg, bits, oid) = if ecdsa {
+            (BCRYPT_ECDSA_P256_ALG_HANDLE, 256, szOID_ECC_PUBLIC_KEY)
+        } else {
+            (BCRYPT_RSA_ALG_HANDLE, 2048, szOID_RSA_RSA)
+        };
+        assert!(BCryptGenerateKeyPair(alg, &mut key, bits, 0).is_ok());
+        assert!(BCryptFinalizeKeyPair(key, 0).is_ok());
+        let mut size = 0u32;
+        let _ = CryptExportPublicKeyInfoFromBCryptKeyHandle(
+            key,
+            X509_ASN_ENCODING,
+            oid,
+            0,
+            None,
+            None,
+            &mut size,
+        );
+        let mut buf = vec![0u64; (size as usize).div_ceil(8)];
+        assert!(CryptExportPublicKeyInfoFromBCryptKeyHandle(
+            key,
+            X509_ASN_ENCODING,
+            oid,
+            0,
+            None,
+            Some(buf.as_mut_ptr() as *mut CERT_PUBLIC_KEY_INFO),
+            &mut size,
+        )
+        .as_bool());
+        let info = buf.as_ptr() as *const core::ffi::c_void;
+        let mut len = 0u32;
+        CryptEncodeObjectEx(
+            X509_ASN_ENCODING,
+            X509_PUBLIC_KEY_INFO,
+            info,
+            CRYPT_ENCODE_OBJECT_FLAGS(0),
+            None,
+            None,
+            &mut len,
+        )
+        .unwrap();
+        let mut der = vec![0u8; len as usize];
+        CryptEncodeObjectEx(
+            X509_ASN_ENCODING,
+            X509_PUBLIC_KEY_INFO,
+            info,
+            CRYPT_ENCODE_OBJECT_FLAGS(0),
+            None,
+            Some(der.as_mut_ptr() as *mut _),
+            &mut len,
+        )
+        .unwrap();
+        der.truncate(len as usize);
+        (key, der)
+    }
+
+    /// Подпись SHA-256: RSA PKCS#1 v1.5 или ECDSA в DER, как в пакетах магазина.
+    unsafe fn test_sign(
+        key: windows::Win32::Security::Cryptography::BCRYPT_KEY_HANDLE,
+        message: &[u8],
+        ecdsa: bool,
+    ) -> Vec<u8> {
+        use windows::Win32::Security::Cryptography::*;
+        let hash = crate::update::sha256_bytes(message).unwrap();
+        let padding = BCRYPT_PKCS1_PADDING_INFO {
+            pszAlgId: BCRYPT_SHA256_ALGORITHM,
+        };
+        let (pad, flags) = if ecdsa {
+            (None, BCRYPT_FLAGS(0))
+        } else {
+            (
+                Some(&padding as *const _ as *const core::ffi::c_void),
+                BCRYPT_PAD_PKCS1,
+            )
+        };
+        let mut len = 0u32;
+        assert!(BCryptSignHash(key, pad, &hash, None, &mut len, flags).is_ok());
+        let mut sig = vec![0u8; len as usize];
+        assert!(BCryptSignHash(key, pad, &hash, Some(&mut sig), &mut len, flags).is_ok());
+        sig.truncate(len as usize);
+        if !ecdsa {
+            return sig;
+        }
+        // r‖s → DER: INTEGER без лишних нулей, с нулём впереди у «отрицательных»
+        let int = |v: &[u8]| {
+            let mut v: Vec<u8> = v.iter().copied().skip_while(|b| *b == 0).collect();
+            if v.first().is_none_or(|b| b & 0x80 != 0) {
+                v.insert(0, 0);
+            }
+            let mut out = vec![0x02, v.len() as u8];
+            out.extend(v);
+            out
+        };
+        let body = [int(&sig[..32]), int(&sig[32..])].concat();
+        [vec![0x30, body.len() as u8], body].concat()
+    }
+
+    fn proto(field: u64, body: &[u8]) -> Vec<u8> {
+        let mut out = Vec::new();
+        for mut v in [(field << 3) | 2, body.len() as u64] {
+            loop {
+                let b = (v & 0x7f) as u8;
+                v >>= 7;
+                if v == 0 {
+                    out.push(b);
+                    break;
+                }
+                out.push(b | 0x80);
+            }
+        }
+        out.extend_from_slice(body);
+        out
+    }
+
+    #[test]
+    fn crx3_signature_is_checked() {
+        unsafe {
+            use windows::Win32::Security::Cryptography::BCryptDestroyKey;
+            let (rsa, rsa_der) = test_key(false);
+            let (ec, ec_der) = test_key(true);
+            let id = id_of_key(&rsa_der).unwrap();
+            let raw_id: Vec<u8> = id
+                .as_bytes()
+                .chunks(2)
+                .map(|p| ((p[0] - b'a') << 4) | (p[1] - b'a'))
+                .collect();
+            let zip = b"PK\x03\x04 test archive".to_vec();
+            let build = |zip: &[u8], signed_id: &[u8], spoil: bool| {
+                let signed = proto(1, signed_id);
+                let mut message = b"CRX3 SignedData\0".to_vec();
+                message.extend_from_slice(&(signed.len() as u32).to_le_bytes());
+                message.extend_from_slice(&signed);
+                message.extend_from_slice(zip);
+                let mut rsa_sig = test_sign(rsa, &message, false);
+                if spoil {
+                    rsa_sig[10] ^= 1;
+                }
+                let ec_sig = test_sign(ec, &message, true);
+                let header = [
+                    proto(2, &[proto(1, &rsa_der), proto(2, &rsa_sig)].concat()),
+                    proto(3, &[proto(1, &ec_der), proto(2, &ec_sig)].concat()),
+                    proto(10000, &signed),
+                ]
+                .concat();
+                let mut crx = b"Cr24".to_vec();
+                crx.extend_from_slice(&3u32.to_le_bytes());
+                crx.extend_from_slice(&(header.len() as u32).to_le_bytes());
+                crx.extend(header);
+                crx.extend_from_slice(zip);
+                crx
+            };
+            let good = build(&zip, &raw_id, false);
+            assert_eq!(crx3_verified(&good, &id), Ok(()));
+            assert!(crx_zip(&good).is_some());
+            // подменили ZIP после подписи
+            let mut swapped = good.clone();
+            let last = swapped.len() - 1;
+            swapped[last] ^= 1;
+            assert!(crx3_verified(&swapped, &id).is_err());
+            // пакет другого расширения
+            assert_eq!(
+                crx3_verified(&good, &"a".repeat(32)),
+                Err("пакет чужого расширения")
+            );
+            // испорченная подпись разработчика
+            assert!(crx3_verified(&build(&zip, &raw_id, true), &id).is_err());
+            // номер в подписанных данных не тот, что у ключа разработчика
+            let other_id = vec![0u8; 16];
+            let other = build(&zip, &other_id, false);
+            assert!(crx3_verified(&other, &"a".repeat(32)).is_err());
+            // CRX2 и мусор
+            assert!(crx3_verified(b"Cr24\x02\0\0\0", &id).is_err());
+            assert!(crx3_verified(b"PK", &id).is_err());
+            let _ = BCryptDestroyKey(rsa);
+            let _ = BCryptDestroyKey(ec);
+        }
     }
 
     #[test]
@@ -664,7 +1028,7 @@ mod tests {
         let file = std::env::temp_dir().join(format!("vervalivo-real-{}.crx", std::process::id()));
         let url = format!(
             "https://clients2.google.com/service/update2/crx?response=redirect&prodversion=158.0\
-             &acceptformat=crx2,crx3&x=id%3D{id}%26installsource%3Dondemand%26uc"
+             &acceptformat=crx3&x=id%3D{id}%26installsource%3Dondemand%26uc"
         );
         let ok = Command::new("curl.exe")
             .args(["-sSLf", "--max-time", "120", "-o"])
@@ -680,6 +1044,12 @@ mod tests {
             store_key(&data, id).is_some(),
             "ключа номера {id} в пакете нет"
         );
+        // подпись настоящего пакета магазина сходится, а с подменённым байтом ZIP — нет
+        assert_eq!(crx3_verified(&data, id), Ok(()));
+        let mut spoiled = data.clone();
+        let last = spoiled.len() - 10;
+        spoiled[last] ^= 1;
+        assert!(crx3_verified(&spoiled, id).is_err());
     }
 
     #[test]

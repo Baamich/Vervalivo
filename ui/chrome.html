@@ -390,6 +390,8 @@
   html[data-tab=block] .tab { border-radius: 0; border-right: 1px solid var(--line); }
   html[data-tab=mark] .tab { border-radius: 0 var(--radius) 0 0; }
   html[data-tab=mark] .tab.active { background: color-mix(in srgb, var(--dawn) 14%, var(--sky-2)); box-shadow: inset 3px 0 var(--dawn); }
+  /* закреплённая — значок ровно посередине при любой форме вкладок (у «скошенных» свой отступ слева) */
+  html[data-tab] .tab.pinned, .tab.pinned { padding: 0; justify-content: center; gap: 2px; }
   .space, #spaceAdd, #rail .tool { border-radius: calc(var(--radius) + 2px); }
   .marks { border-radius: 0 0 var(--radius) var(--radius); }
   /* тема: шрифт и скругление */

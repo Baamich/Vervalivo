@@ -81,4 +81,8 @@ if (Test-Path $PubFile) { $lines = @(Get-Content $PubFile | Where-Object { $_.Tr
 if ($lines -notcontains $hex) { $lines += $hex }
 Set-Content -Path $PubFile -Value ($lines -join "`n") -Encoding ascii -NoNewline
 Write-Host "public key in $PubFile`: $hex"
+# fingerprint (SHA-256 of the 64 key bytes): publish it somewhere else than GitHub too
+$raw = [byte[]](-split ($hex -replace '..', '0x$& '))
+$fp = -join ([Security.Cryptography.SHA256]::Create().ComputeHash($raw) | ForEach-Object { $_.ToString("X2") })
+Write-Host "fingerprint: $($fp -replace '(.{4})(?!$)', '$1 ')"
 Write-Host "now make a copy: scripts\release-key.ps1 -Backup"

@@ -74,6 +74,9 @@ pub struct Settings {
     pub auto_update: bool,
     /// Раз за запуск спрашивать магазин Chrome о новых версиях расширений.
     pub ext_updates: bool,
+    /// Громкость Vervalivo в микшере Windows (0…1), как её поставил человек: новым сессиям
+    /// звука возвращаем её (Windows помнит громкость за общий exe WebView2 и сбрасывала её).
+    pub mixer_volume: Option<f32>,
 }
 
 impl Default for Settings {
@@ -102,6 +105,7 @@ impl Default for Settings {
             smart_screen: true,
             auto_update: true,
             ext_updates: true,
+            mixer_volume: None,
         }
     }
 }
@@ -166,6 +170,7 @@ impl Settings {
             "smartScreen": self.smart_screen,
             "autoUpdate": self.auto_update,
             "extUpdates": self.ext_updates,
+            "mixerVolume": self.mixer_volume,
         })
     }
 
@@ -214,6 +219,12 @@ impl Settings {
         }
         if let Some(on) = v["extUpdates"].as_bool() {
             self.ext_updates = on;
+        }
+        if let Some(level) = v["mixerVolume"]
+            .as_f64()
+            .filter(|l| (0.0..=1.0).contains(l))
+        {
+            self.mixer_volume = Some(level as f32);
         }
         if let Some(l) = v["lang"].as_str() {
             if matches!(l, "auto" | "ru" | "en") {

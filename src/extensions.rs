@@ -129,11 +129,19 @@ fn stale_ids(folders: &[PathBuf]) -> Vec<String> {
     out
 }
 
+/// Поставить все папки из `Extensions/`. Когда все ответили (встали или нет) — `ExtensionsReady`:
+/// первые переходы вкладок ждут его, иначе прокси или блокировщик включался посреди загрузки
+/// страницы, и та оставалась недогруженной.
 pub fn load(view: &ICoreWebView2, dir: &Path, queue: &Rc<Queue>) {
+    let ready = || queue.push(crate::browser::Event::ExtensionsReady);
     let Ok(entries) = std::fs::read_dir(dir) else {
+        ready();
         return;
     };
-    let Some(profile) = profile(view) else { return };
+    let Some(profile) = profile(view) else {
+        ready();
+        return;
+    };
     // только папки расширений: служебные (`.updates`, `.removed-…`) и файлы — мимо
     let folders: Vec<PathBuf> = entries
         .flatten()
@@ -156,6 +164,10 @@ pub fn load(view: &ICoreWebView2, dir: &Path, queue: &Rc<Queue>) {
         })
         .collect();
     let folders_for_stale = folders.clone();
+    if folders.is_empty() {
+        ready();
+    }
+    let left = Rc::new(std::cell::Cell::new(folders.len()));
     // выключенное WebView2 помнит в профиле, и такую папку поставить снова не даёт:
     // сначала включаем всё, ставим папки, выключенные у нас — выключаем снова (`add`)
     let start: Rc<dyn Fn()> = {
@@ -164,7 +176,7 @@ pub fn load(view: &ICoreWebView2, dir: &Path, queue: &Rc<Queue>) {
         let folders = RefCell::new(Some(folders));
         Rc::new(move || {
             for folder in folders.borrow_mut().take().into_iter().flatten() {
-                add(&profile, folder, &queue);
+                add(&profile, folder, &queue, Some(left.clone()));
             }
         })
     };
@@ -231,7 +243,7 @@ pub fn load(view: &ICoreWebView2, dir: &Path, queue: &Rc<Queue>) {
 /// Поставить одну распакованную папку (после установки из магазина).
 pub fn add_folder(view: &ICoreWebView2, path: PathBuf, queue: &Rc<Queue>) {
     if let Some(profile) = profile(view) {
-        add(&profile, path, queue);
+        add(&profile, path, queue, None);
     }
 }
 
@@ -291,13 +303,32 @@ pub fn remove(view: &ICoreWebView2, ext: &Ext) {
     }
 }
 
-fn add(profile: &ICoreWebView2Profile7, path: PathBuf, queue: &Rc<Queue>) {
+/// `left` — сколько папок запуска ещё не ответило: последняя шлёт `ExtensionsReady`.
+fn add(
+    profile: &ICoreWebView2Profile7,
+    path: PathBuf,
+    queue: &Rc<Queue>,
+    left: Option<Rc<std::cell::Cell<usize>>>,
+) {
+    let answered = {
+        let q = queue.clone();
+        move || {
+            if let Some(left) = &left {
+                left.set(left.get().saturating_sub(1));
+                if left.get() == 0 {
+                    q.push(crate::browser::Event::ExtensionsReady);
+                }
+            }
+        }
+    };
     {
         if !path.join("manifest.json").is_file() {
+            answered();
             return;
         }
         let folder = path.clone();
         let q = queue.clone();
+        let done = answered.clone();
         let handler = ProfileAddBrowserExtensionCompletedHandler::create(Box::new(
             move |result, extension| {
                 match (result, extension) {
@@ -330,6 +361,7 @@ fn add(profile: &ICoreWebView2Profile7, path: PathBuf, queue: &Rc<Queue>) {
                     }
                     _ => eprintln!("[vervalivo] расширение {}: пустой ответ", folder.display()),
                 }
+                done();
                 Ok(())
             },
         ));
@@ -337,6 +369,7 @@ fn add(profile: &ICoreWebView2Profile7, path: PathBuf, queue: &Rc<Queue>) {
             if let Err(e) = profile.AddBrowserExtension(&HSTRING::from(path.as_os_str()), &handler)
             {
                 eprintln!("[vervalivo] расширение {}: {e}", path.display());
+                answered();
             }
         }
     }

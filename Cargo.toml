@@ -1,6 +1,6 @@
 [package]
 name = "vervalivo"
-version = "0.1.4"
+version = "0.1.5"
 edition = "2021"
 license = "MIT"
 # два exe: браузер и установщик (`src/bin/vervalivo-setup.rs`); `cargo run` — браузер
@@ -19,9 +19,16 @@ serde_json = "1"
 # история и закладки: SQLite собирается вместе с программой (общественное достояние), обёртка MIT
 rusqlite = { version = "0.43", features = ["bundled"] }
 
+# тип ответа Windows Hello (IAsyncOperation): уже в сборке через windows, здесь — чтобы назвать
+# его по имени; MIT или Apache-2.0
+windows-future = "0.3"
+
 [dependencies.windows]
 version = "0.62"
 features = [
+    "Foundation",
+    "Security_Credentials_UI",
+    "Wdk_System_Threading",
     "Win32_Foundation",
     "Win32_Globalization",
     "Win32_Graphics_Dwm",
@@ -33,11 +40,13 @@ features = [
     "Win32_System_DataExchange",
     "Win32_System_Threading",
     "Win32_Security",
+    "Win32_Security_Credentials",
     "Win32_Security_Cryptography",
     "Win32_System_LibraryLoader",
     "Win32_System_Memory",
     "Win32_System_Registry",
     "Win32_System_SystemInformation",
+    "Win32_System_WinRT",
     "Win32_UI_Accessibility",
     "Win32_UI_HiDpi",
     "Win32_UI_Input_KeyboardAndMouse",

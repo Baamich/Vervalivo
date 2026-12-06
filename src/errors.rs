@@ -34,6 +34,47 @@ fn words(status: COREWEBVIEW2_WEB_ERROR_STATUS, ru: bool) -> (&'static str, &'st
     }
 }
 
+/// Адрес в этом компьютере или домашней сети: localhost, `*.localhost`, `*.test`, `*.local`,
+/// `*.lan`, `*.home.arpa`, `*.internal`, 127/8, 10/8, 172.16/12, 192.168/16, 169.254/16, `::1`,
+/// fc00::/7, fe80::/10 — свой сервер разработки, роутер, NAS. Для них пояснение спокойное, для
+/// сайтов из интернета — предупреждение о подмене.
+pub fn is_local(url: &str) -> bool {
+    let Some(origin) = crate::passwords::origin(url) else {
+        return false;
+    };
+    let rest = origin.split_once("://").map(|(_, r)| r).unwrap_or_default();
+    let host = if let Some(v6) = rest.strip_prefix('[') {
+        v6.split(']').next().unwrap_or_default()
+    } else {
+        rest.split(':').next().unwrap_or_default()
+    };
+    if let Ok(ip) = host.parse::<std::net::Ipv4Addr>() {
+        return ip.is_loopback() || ip.is_private() || ip.is_link_local();
+    }
+    if let Ok(ip) = host.parse::<std::net::Ipv6Addr>() {
+        let first = ip.segments()[0];
+        return ip.is_loopback() || (first & 0xfe00) == 0xfc00 || (first & 0xffc0) == 0xfe80;
+    }
+    host == "localhost"
+        || [
+            ".localhost",
+            ".test",
+            ".local",
+            ".lan",
+            ".home.arpa",
+            ".internal",
+        ]
+        .iter()
+        .any(|s| host.ends_with(s))
+}
+
+/// Ошибка сертификата, через которую человек может пройти своей кнопкой (просьба владельца
+/// 2026-12-06: и к сайтам из интернета, которым он доверяет). «Отозван» (4) — нет: такой
+/// сертификат отозвал сам выпустивший его центр, как и в Chrome.
+pub fn can_proceed(status: COREWEBVIEW2_WEB_ERROR_STATUS, url: &str) -> bool {
+    matches!(status.0, 1 | 2 | 3 | 5) && crate::passwords::origin(url).is_some()
+}
+
 /// Показывать ли свою страницу: отмена (ушли со страницы, «стоп») — не ошибка.
 pub fn shown(status: COREWEBVIEW2_WEB_ERROR_STATUS) -> bool {
     status != COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED
@@ -46,7 +87,24 @@ pub fn script(status: COREWEBVIEW2_WEB_ERROR_STATUS, url: &str, ru: bool) -> Str
         .map(|(_, r)| r.split(['/', '?', '#']).next().unwrap_or(r))
         .unwrap_or(url);
     let (title, text) = words(status, ru);
+    let can = can_proceed(status, url);
+    let local = can && is_local(url);
+    let text = match (local, can, ru) {
+        (true, _, true) => "У {host} неправильный сертификат безопасности. Это адрес этого компьютера или домашней сети: если это ваш сервер (разработка, роутер, NAS), можно перейти.",
+        (true, _, false) => "{host} has an invalid security certificate. It is an address on this computer or your home network: if it is your own server (development, router, NAS), you can go on.",
+        (false, true, true) => "У {host} неправильный сертификат безопасности: кто-то может выдавать себя за этот сайт, чтобы украсть пароли, сообщения или данные карты. Переходите, только если точно знаете, почему так, и доверяете сайту. Пароли Vervalivo там не подставит.",
+        (false, true, false) => "{host} has an invalid security certificate: someone may be pretending to be this site to steal passwords, messages or card details. Go on only if you know why this happens and trust the site. Vervalivo will not fill passwords there.",
+        _ => text,
+    };
+    let proceed = match (can, local, ru) {
+        (false, _, _) => "",
+        (true, true, true) => "Всё равно перейти",
+        (true, true, false) => "Go on anyway",
+        (true, false, true) => "Всё равно перейти (небезопасно)",
+        (true, false, false) => "Go on anyway (unsafe)",
+    };
     let data = serde_json::json!({
+        "proceed": proceed,
         "title": title,
         "text": text.replace("{host}", host),
         "url": url,
@@ -83,7 +141,7 @@ const PAGE: &str = r#"(d) => {
     ".url{font:13px Consolas,monospace;color:#8a93ad;overflow-wrap:anywhere;margin:16px 0 24px}" +
     "button{height:36px;padding:0 18px;border-radius:8px;border:1px solid #f2a65a;background:transparent;color:#f2a65a;font:inherit;cursor:pointer}" +
     "button:hover{background:#222b47}.code{color:#26304d;font-size:12px;margin-top:40px}" +
-    "</style></head><body><main>" + DISH + "<h1></h1><p class='text'></p><div class='url'></div><button></button><div class='code'></div></main></body></html>");
+    "</style></head><body><main>" + DISH + "<h1></h1><p class='text'></p><div class='url'></div><button></button> <button class='go' hidden></button><div class='code'></div></main></body></html>");
   document.close();
   document.documentElement.lang = d.lang;
   document.title = d.title;
@@ -93,6 +151,13 @@ const PAGE: &str = r#"(d) => {
   const b = document.querySelector("button");
   b.textContent = d.reload;
   b.onclick = () => location.reload();
+  // своя кнопка браузера, только для адресов этого компьютера и домашней сети
+  const go = document.querySelector(".go");
+  if (d.proceed && window.chrome && window.chrome.webview) {
+    go.textContent = d.proceed;
+    go.hidden = false;
+    go.onclick = () => window.chrome.webview.postMessage({ vzCertProceed: true });
+  }
   document.querySelector(".code").textContent = "WebView2 " + d.code;
 }"#;
 
@@ -116,5 +181,50 @@ mod tests {
             false,
         );
         assert!(s.contains(r#"\"</script><b>"#));
+    }
+
+    #[test]
+    fn only_local_addresses_may_skip_a_certificate_error() {
+        for url in [
+            "https://localhost:8443/",
+            "https://app.localhost/",
+            "https://127.0.0.1:3000/x",
+            "https://192.168.1.1/",
+            "https://10.0.0.5/",
+            "https://172.20.0.1/",
+            "https://[::1]:8443/",
+            "https://nas.local/",
+            "https://router.lan/",
+        ] {
+            assert!(is_local(url), "{url}");
+        }
+        for url in [
+            "https://example.com/",
+            "https://8.8.8.8/",
+            "https://172.32.0.1/",
+            "https://localhost.evil.com/",
+            "https://[2001:db8::1]/",
+            "http://localhost/",
+            "file:///C:/x",
+        ] {
+            assert!(!is_local(url) || url.starts_with("http://"), "{url}");
+        }
+        // сертификат: «неверный» — можно везде, «отозван» — нет; у сайта из интернета —
+        // предупреждение и «небезопасно» на кнопке
+        let invalid = COREWEBVIEW2_WEB_ERROR_STATUS(5);
+        assert!(can_proceed(invalid, "https://localhost:8443/"));
+        assert!(can_proceed(invalid, "https://example.com/"));
+        assert!(!can_proceed(
+            COREWEBVIEW2_WEB_ERROR_STATUS(4),
+            "https://localhost:8443/"
+        ));
+        assert!(!can_proceed(
+            COREWEBVIEW2_WEB_ERROR_STATUS(13),
+            "https://example.com/"
+        ));
+        let local = script(invalid, "https://localhost:8443/", true);
+        assert!(local.contains("Всё равно перейти\"") && local.contains("домашней сети"));
+        let public = script(invalid, "https://example.com/", true);
+        assert!(public.contains("(небезопасно)") && public.contains("украсть"));
     }
 }

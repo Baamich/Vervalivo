@@ -99,6 +99,95 @@ pub fn wait_webview(data_dir: &Path) {
     }
 }
 
+/// Командная строка чужого процесса (`ProcessCommandLineInformation`), или `None`.
+fn command_line(pid: u32) -> Option<String> {
+    use windows::Wdk::System::Threading::{
+        NtQueryInformationProcess, ProcessCommandLineInformation,
+    };
+    use windows::Win32::Foundation::UNICODE_STRING;
+    use windows::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+    unsafe {
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let mut size = 0u32;
+        let _ = NtQueryInformationProcess(
+            process,
+            ProcessCommandLineInformation,
+            std::ptr::null_mut(),
+            0,
+            &mut size,
+        );
+        let mut buf = vec![0u64; (size as usize).div_ceil(8).max(4)];
+        let status = NtQueryInformationProcess(
+            process,
+            ProcessCommandLineInformation,
+            buf.as_mut_ptr() as *mut _,
+            (buf.len() * 8) as u32,
+            &mut size,
+        );
+        let _ = CloseHandle(process);
+        if status.is_err() {
+            return None;
+        }
+        let text = &*(buf.as_ptr() as *const UNICODE_STRING);
+        let chars = std::slice::from_raw_parts(text.Buffer.0, usize::from(text.Length) / 2);
+        Some(String::from_utf16_lossy(chars))
+    }
+}
+
+/// Сторож падений WebView2 (`crashpad-handler`) переживает свой процесс браузера и висит до
+/// перезагрузки — по одному с каждого запуска, в Диспетчере задач отдельной строкой «Microsoft
+/// Edge WebView2». Завершаем только свои: папка профиля наша, а родителя уже нет.
+pub fn reap_crashpad(data_dir: &Path) {
+    use windows::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
+        TH32CS_SNAPPROCESS,
+    };
+    use windows::Win32::System::Threading::{OpenProcess, TerminateProcess, PROCESS_TERMINATE};
+    // `--user-data-dir=C:\…\EBWebView` без кавычек, с пробелами в пути — весь аргумент в кавычках
+    let dir = data_dir.join("EBWebView").to_string_lossy().to_lowercase();
+    let ours = [
+        format!("--user-data-dir={dir} "),
+        format!("--user-data-dir={dir}\""),
+    ];
+    let mut list = Vec::new();
+    unsafe {
+        let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
+            return;
+        };
+        let mut entry = PROCESSENTRY32W {
+            dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+            ..Default::default()
+        };
+        if Process32FirstW(snap, &mut entry).is_ok() {
+            loop {
+                let len = entry.szExeFile.iter().position(|c| *c == 0).unwrap_or(0);
+                let name = String::from_utf16_lossy(&entry.szExeFile[..len]).to_lowercase();
+                list.push((entry.th32ProcessID, entry.th32ParentProcessID, name));
+                if Process32NextW(snap, &mut entry).is_err() {
+                    break;
+                }
+            }
+        }
+        let _ = CloseHandle(snap);
+    }
+    for (pid, parent, name) in &list {
+        if name != "msedgewebview2.exe" || list.iter().any(|(p, _, _)| p == parent) {
+            continue;
+        }
+        let Some(line) = command_line(*pid).map(|l| l.to_lowercase()) else {
+            continue;
+        };
+        if line.contains("--type=crashpad-handler") && ours.iter().any(|o| line.contains(o)) {
+            unsafe {
+                if let Ok(process) = OpenProcess(PROCESS_TERMINATE, false, *pid) {
+                    let _ = TerminateProcess(process, 0);
+                    let _ = CloseHandle(process);
+                }
+            }
+        }
+    }
+}
+
 /// Открыт ли экземпляр с этой папкой данных.
 pub fn running(root: &Path) -> bool {
     let name = HSTRING::from(format!("Local\\Vervalivo-{:016x}", hash(root)));
@@ -165,6 +254,13 @@ pub fn forward(root: &Path, targets: &[String]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Уборка сторожей падений на настоящей папке: `VERVALIVO_REAP` — папка `Profile`.
+    #[test]
+    #[ignore]
+    fn reaps_orphaned_crashpad() {
+        reap_crashpad(Path::new(&std::env::var("VERVALIVO_REAP").unwrap()));
+    }
 
     #[test]
     fn waits_for_the_old_webview_to_let_go() {

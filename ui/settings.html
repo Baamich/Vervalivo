@@ -25,6 +25,11 @@
     background: var(--sky-2); color: var(--text); font: inherit; outline: none;
   }
   #find:focus { border-color: var(--dawn); }
+  .listFind {
+    width: 100%; height: 32px; padding: 0 12px; margin: 0 0 10px; border-radius: 8px; border: 1px solid var(--line);
+    background: var(--sky); color: var(--text); font: inherit; outline: none; box-sizing: border-box;
+  }
+  .listFind:focus { border-color: var(--dawn); }
   .group { border-radius: 10px; }
   .gbtn {
     width: 100%; display: flex; align-items: center; gap: 8px; height: 38px; padding: 0 10px;
@@ -66,6 +71,11 @@
   .net b { font-weight: 600; }
   .net p { grid-column: 1; margin: 0; color: var(--dim); line-height: 1.45; }
   .net .ctl { grid-column: 2; grid-row: 1 / span 3; align-self: center; }
+  .ver { margin: 14px 0 6px; font-weight: 600; }
+  .ver small { color: var(--dim); font-weight: 400; margin-left: 6px; }
+  .chg { display: flex; gap: 10px; align-items: baseline; margin: 4px 0; line-height: 1.45; }
+  .chg b { flex: none; width: 96px; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
+  .chg b.new { color: #57c98a; } .chg b.improved { color: #6aa8ff; } .chg b.fixed { color: var(--dawn); }
   .net .fixed { color: var(--dim); font-size: 12px; max-width: 170px; text-align: right; }
   .line label { flex: 1; }
   input[type=number] {
@@ -305,6 +315,7 @@
   <section id="s-perm" data-g="privacy" data-sub="subPerm">
     <h2 data-t="permTitle"></h2>
     <p class="hint" data-t="permHint"></p>
+    <input id="permFind" class="listFind" data-tp="permFind" autocomplete="off" spellcheck="false">
     <div id="permList"></div>
   </section>
 
@@ -369,6 +380,11 @@
       <div class="ctl fixed" data-t="netWindows"></div>
     </div>
     <p class="hint" data-t="netSites" style="margin:12px 0 0"></p>
+  </section>
+
+  <section id="s-news" data-g="about" data-sub="subNews">
+    <h2 data-t="newsTitle"></h2>
+    <div id="newsList"></div>
   </section>
 
   <section id="s-data" data-g="privacy" data-sub="subData">
@@ -440,6 +456,10 @@
       subPerm: "Камера, микрофон, уведомления…",
       subData: "История, кэш, cookie",
       subNet: "Куда ходит Vervalivo и что туда уходит",
+      subNews: "Что добавлено, улучшено и исправлено",
+      newsTitle: "Что нового",
+      kindNew: "Добавлено", kindImproved: "Улучшено", kindFixed: "Исправлено",
+      newsYours: "у вас",
       netTitle: "Куда ходит Vervalivo",
       netHint: "Все обращения в сеть самого браузера: куда, когда и что уходит. Телеметрии нет. Запросы открытых сайтов сюда не входят — их делают сами сайты.",
       netSmartName: "Microsoft SmartScreen",
@@ -533,6 +553,8 @@
       permTitle: "Разрешения сайтов",
       permHint: "Что вы разрешили или запретили сайтам. «Сбросить» — сайт спросит снова.",
       permNone: "Сайты ещё ничего не спрашивали",
+      permFind: "Найти сайт",
+      permNoMatch: "Таких сайтов в списке нет",
       permAllowed: "Разрешено",
       permBlocked: "Запрещено",
       permReset: "Сбросить",
@@ -596,6 +618,10 @@
       subPerm: "Camera, microphone, notifications…",
       subData: "History, cache, cookies",
       subNet: "Where Vervalivo connects and what it sends",
+      subNews: "What was added, improved and fixed",
+      newsTitle: "What's new",
+      kindNew: "Added", kindImproved: "Improved", kindFixed: "Fixed",
+      newsYours: "yours",
       netTitle: "Where Vervalivo connects",
       netHint: "Every network request the browser makes on its own: where, when and what is sent. No telemetry. Requests of the sites you open are not listed — the sites make them.",
       netSmartName: "Microsoft SmartScreen",
@@ -689,6 +715,8 @@
       permTitle: "Site permissions",
       permHint: "What you allowed or blocked for sites. Reset makes the site ask again.",
       permNone: "No site has asked yet",
+      permFind: "Find a site",
+      permNoMatch: "No such site in the list",
       permAllowed: "Allowed",
       permBlocked: "Blocked",
       permReset: "Reset",
@@ -741,6 +769,8 @@
     document.title = t("title");
     renderNav();
     fillZones();
+    renderPerms();
+    renderNews();
   }
 
   function render() {
@@ -796,6 +826,63 @@
     }) : [Object.assign(document.createElement("p"), { className: "hint", textContent: t("neverNone") })]));
   }
 
+  // ---------- что нового: версии по порядку, новые сверху ----------
+  let changes = null;
+  function renderNews() {
+    if (!changes) return;
+    const out = [];
+    for (const v of changes.changes) {
+      const head = document.createElement("div");
+      head.className = "ver";
+      const [y, m, d] = (v.date || "").split("-");
+      head.textContent = v.version;
+      const small = document.createElement("small");
+      small.textContent = (d ? d + "." + m + "." + y : "") + (v.version === changes.current ? " · " + t("newsYours") : "");
+      head.append(small);
+      out.push(head);
+      for (const it of v.items) {
+        const row = document.createElement("div");
+        row.className = "chg";
+        const kind = document.createElement("b");
+        kind.className = it.kind;
+        kind.textContent = t(it.kind === "new" ? "kindNew" : it.kind === "improved" ? "kindImproved" : "kindFixed");
+        const text = document.createElement("span");
+        text.textContent = lang === "ru" ? it.ru : it.en;
+        row.append(kind, text);
+        out.push(row);
+      }
+    }
+    $("newsList").replaceChildren(...out);
+  }
+
+  // ---------- разрешения сайтов: список и поиск по сайту (без учёта регистра) ----------
+  let permAll = [];
+  function renderPerms() {
+    const q = $("permFind").value.trim().toLowerCase();
+    const list = permAll.filter((p) => !q || p.origin.toLowerCase().includes(q));
+    const empty = t(permAll.length ? "permNoMatch" : "permNone");
+    $("permList").replaceChildren(...(list.length ? list.map((p) => {
+      const row = document.createElement("div");
+      row.className = "perm";
+      const site = document.createElement("span");
+      site.className = "site";
+      site.textContent = p.origin.replace(/^https:\/\//, "").replace(/\/$/, "") + (p.site ? " · " + t("permWholeSite") : "");
+      site.title = p.origin;
+      const what = document.createElement("span");
+      what.className = "what";
+      what.textContent = t("perm_" + p.kind);
+      const state = document.createElement("span");
+      state.className = "state" + (p.allow ? " allow" : "");
+      state.textContent = t(p.allow ? "permAllowed" : "permBlocked");
+      const reset = document.createElement("button");
+      reset.textContent = t("permReset");
+      reset.onclick = () => { reset.disabled = true; send({ cmd: "permissionReset", origin: p.origin, kind: p.kind, site: !!p.site }); };
+      row.append(site, what, state, reset);
+      return row;
+    }) : [Object.assign(document.createElement("p"), { className: "hint", textContent: empty })]));
+  }
+  $("permFind").addEventListener("input", renderPerms);
+
   function set(values) {
     send({ cmd: "setSettings", values });
   }
@@ -830,27 +917,10 @@
         return row;
       }) : [Object.assign(document.createElement("p"), { className: "hint", textContent: t("extNone") })]));
     }
+    if (msg.changes) { changes = msg; renderNews(); }
     if (msg.permissions) {
-      const list = msg.permissions.slice().sort((a, b) => a.origin.localeCompare(b.origin) || a.kind.localeCompare(b.kind));
-      $("permList").replaceChildren(...(list.length ? list.map((p) => {
-        const row = document.createElement("div");
-        row.className = "perm";
-        const site = document.createElement("span");
-        site.className = "site";
-        site.textContent = p.origin.replace(/^https:\/\//, "").replace(/\/$/, "") + (p.site ? " · " + t("permWholeSite") : "");
-        site.title = p.origin;
-        const what = document.createElement("span");
-        what.className = "what";
-        what.textContent = t("perm_" + p.kind);
-        const state = document.createElement("span");
-        state.className = "state" + (p.allow ? " allow" : "");
-        state.textContent = t(p.allow ? "permAllowed" : "permBlocked");
-        const reset = document.createElement("button");
-        reset.textContent = t("permReset");
-        reset.onclick = () => { reset.disabled = true; send({ cmd: "permissionReset", origin: p.origin, kind: p.kind, site: !!p.site }); };
-        row.append(site, what, state, reset);
-        return row;
-      }) : [Object.assign(document.createElement("p"), { className: "hint", textContent: t("permNone") })]));
+      permAll = msg.permissions.slice().sort((a, b) => a.origin.localeCompare(b.origin) || a.kind.localeCompare(b.kind));
+      renderPerms();
     }
     if (msg.sources) {
       $("sources").replaceChildren(...msg.sources.map((s) => {
@@ -1201,6 +1271,7 @@
   send({ cmd: "permissions" });
   send({ cmd: "themes" });
   send({ cmd: "update" });
+  send({ cmd: "changes" });
 </script>
 </body>
 </html>
