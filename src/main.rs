@@ -29,6 +29,7 @@ mod side;
 mod single;
 mod spaces;
 mod store;
+mod tab_audio;
 mod themes;
 mod tiles;
 mod update;
@@ -608,9 +609,13 @@ extern "system" fn window_proc(window: HWND, msg: u32, wparam: WPARAM, lparam: L
                 let data = unsafe {
                     std::slice::from_raw_parts(cds.lpData as *const u16, cds.cbData as usize / 2)
                 };
-                let (ok, open) = efirra::handle(&String::from_utf16_lossy(data));
-                if let Some(open) = open {
-                    push(Event::EfirraOpen(open));
+                let (ok, ask) = efirra::handle(&String::from_utf16_lossy(data));
+                match ask {
+                    Some(efirra::Ask::Open(open)) => push(Event::EfirraOpen(open)),
+                    Some(efirra::Ask::TabAudio { tab, pipe }) => {
+                        push(Event::EfirraAudio(tab, pipe))
+                    }
+                    None => {}
                 }
                 return LRESULT(ok as isize);
             }

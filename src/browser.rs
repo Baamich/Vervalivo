@@ -303,6 +303,10 @@ pub enum Event {
     CoverCheck,
     /// Efirra просит открыть адрес: вкладка не засыпает никогда.
     EfirraOpen(crate::efirra::Open),
+    /// Efirra просит звук вкладки в свой канал (`tab_audio`): вкладка, имя канала.
+    EfirraAudio(u32, String),
+    /// Скрипт звука вкладки прислал блок или весть: вкладка, сообщение, контекст его мира.
+    TabAudio(u32, String, i64),
     Update(UpdateFound),
     /// Экран сна окна: WebView2 создан, сообщение его страницы, процесс упал.
     SleepCreated(HWND, Option<ICoreWebView2Controller>),
@@ -402,6 +406,17 @@ struct Tab {
     back_to: Option<String>,
     /// Контекст изолированного мира скрипта паролей в открытом документе: подстановка — туда.
     pw_context: Option<i64>,
+    /// Звук вкладки идёт в Efirra: вкладка не засыпает, пока он идёт.
+    efirra_audio: Option<AudioLink>,
+}
+
+/// Звук вкладки для Efirra (`tab_audio`).
+struct AudioLink {
+    writer: crate::tab_audio::Writer,
+    /// Захват в этом документе уже идёт или его спросили: второй раз не спрашиваем.
+    running: bool,
+    /// Мир скрипта звука: туда — остановка.
+    context: Option<i64>,
 }
 
 /// Группа вкладок: вкладки группы стоят подряд, группу можно свернуть.
@@ -1017,6 +1032,8 @@ impl Browser {
             | Event::StoreInstall(id)
             | Event::PwHint(id)
             | Event::PwWorld(id, _)
+            | Event::EfirraAudio(id, _)
+            | Event::TabAudio(id, _, _)
             | Event::CertProceed(id, _)
             | Event::PageText(id, _)
             | Event::PageTranslated((id, _))
@@ -1352,6 +1369,161 @@ impl Browser {
 
     /// Скрипт паролей на странице: человек вошёл (`seen`), встал в поле входа (`focus`),
     /// ушёл из него (`blur`). Сайт — по адресу страницы от WebView2, не со слов страницы.
+    /// Efirra просит звук вкладки в свой канал. Канал уже был — только новый канал (Efirra
+    /// переподключилась), захват идёт дальше. Новый — вкладка выходит вперёд: окно WebView2
+    /// «Разрешить … просматривать эту вкладку?» человек должен увидеть.
+    fn efirra_audio(&mut self, id: u32, pipe: &str) {
+        let writer = match crate::tab_audio::Writer::connect(pipe) {
+            Ok(w) => w,
+            Err(e) => {
+                eprintln!("[vervalivo] звук вкладки для Efirra: {e}");
+                return;
+            }
+        };
+        let Some(tab) = self.tab_mut(id) else { return };
+        if let Some(link) = &mut tab.efirra_audio {
+            link.writer = writer;
+            return;
+        }
+        tab.efirra_audio = Some(AudioLink {
+            writer,
+            running: false,
+            context: None,
+        });
+        self.activate(id);
+        unsafe {
+            if IsIconic(self.window).as_bool() {
+                let _ = ShowWindow(self.window, SW_RESTORE);
+            }
+            let _ = SetForegroundWindow(self.window);
+        }
+        self.start_tab_audio(id);
+    }
+
+    /// Запускает захват звука в открытом документе вкладки: свой изолированный мир, канал к браузеру
+    /// только в нём, скрипт — туда же. Документа нет или захват уже идёт — ничего.
+    fn start_tab_audio(&mut self, id: u32) {
+        let Some(tab) = self.tab_mut(id) else { return };
+        let (Some(page), Some(link)) = (&tab.page, &mut tab.efirra_audio) else {
+            return;
+        };
+        if link.running {
+            return;
+        }
+        link.running = true;
+        let view = page.view.clone();
+        // канал из мира приходит событием `Runtime.bindingCalled` — оно живёт с `Runtime.enable`
+        page.pw_runtime.set(true);
+        let call =
+            |view: &ICoreWebView2,
+             method: &str,
+             params: serde_json::Value,
+             done: Box<dyn FnMut(WinResult<()>, String) -> WinResult<()>>| unsafe {
+                let _ = view.CallDevToolsProtocolMethod(
+                    &HSTRING::from(method),
+                    &HSTRING::from(params.to_string()),
+                    &CallDevToolsProtocolMethodCompletedHandler::create(done),
+                );
+            };
+        call(
+            &view,
+            "Page.enable",
+            serde_json::json!({}),
+            Box::new(|_, _| Ok(())),
+        );
+        call(
+            &view,
+            "Runtime.enable",
+            serde_json::json!({}),
+            Box::new(|_, _| Ok(())),
+        );
+        let v = view.clone();
+        call(
+            &view,
+            "Page.getFrameTree",
+            serde_json::json!({}),
+            Box::new(move |r, json| {
+                let frame = r
+                    .ok()
+                    .and_then(|()| serde_json::from_str::<serde_json::Value>(&json).ok())
+                    .and_then(|t| t["frameTree"]["frame"]["id"].as_str().map(str::to_string));
+                let Some(frame) = frame else { return Ok(()) };
+                let w = v.clone();
+                call(
+                    &v,
+                    "Page.createIsolatedWorld",
+                    serde_json::json!({ "frameId": frame, "worldName": crate::tab_audio::WORLD }),
+                    Box::new(move |r, json| {
+                        let context = r
+                            .ok()
+                            .and_then(|()| serde_json::from_str::<serde_json::Value>(&json).ok())
+                            .and_then(|c| c["executionContextId"].as_i64());
+                        let Some(context) = context else {
+                            return Ok(());
+                        };
+                        let bind = serde_json::json!({
+                            "name": crate::tab_audio::BINDING, "executionContextId": context,
+                        });
+                        call(&w, "Runtime.addBinding", bind, Box::new(|_, _| Ok(())));
+                        let run = serde_json::json!({
+                            "expression": crate::tab_audio::SCRIPT, "contextId": context,
+                        });
+                        call(&w, "Runtime.evaluate", run, Box::new(|_, _| Ok(())));
+                        Ok(())
+                    }),
+                );
+                Ok(())
+            }),
+        );
+    }
+
+    /// Что прислал скрипт звука: блок — в канал Efirra; отказ или «Прекратить показ» — конец связи,
+    /// и пару минут Efirra не всплывёт с тем же вопросом.
+    fn tab_audio_message(&mut self, id: u32, payload: &str, context: i64) {
+        use crate::tab_audio::{parse, Message};
+        let Some(message) = parse(payload) else {
+            return;
+        };
+        let Some(link) = self.tab_mut(id).and_then(|t| t.efirra_audio.as_mut()) else {
+            return;
+        };
+        link.context = Some(context);
+        match message {
+            Message::Started => eprintln!("[vervalivo] звук вкладки идёт в Efirra"),
+            Message::Samples(block) => {
+                if !link.writer.send(block) {
+                    self.stop_tab_audio(id);
+                }
+            }
+            Message::Failed(reason) => {
+                eprintln!("[vervalivo] звук вкладки для Efirra остановлен: {reason}");
+                crate::efirra::decline(id);
+                self.stop_tab_audio(id);
+            }
+        }
+    }
+
+    /// Конец связи: захват в странице останавливается, канал Efirra закрывается, вкладка снова может спать.
+    fn stop_tab_audio(&mut self, id: u32) {
+        let Some(tab) = self.tab_mut(id) else { return };
+        let Some(link) = tab.efirra_audio.take() else {
+            return;
+        };
+        if let (Some(page), Some(context)) = (&tab.page, link.context) {
+            let stop = serde_json::json!({
+                "expression": "globalThis.__vzAudioStop && globalThis.__vzAudioStop()",
+                "contextId": context,
+            });
+            unsafe {
+                let _ = page.view.CallDevToolsProtocolMethod(
+                    &HSTRING::from("Runtime.evaluate"),
+                    &HSTRING::from(stop.to_string()),
+                    &CallDevToolsProtocolMethodCompletedHandler::create(Box::new(|_, _| Ok(()))),
+                );
+            }
+        }
+    }
+
     fn password_message(&mut self, tab: u32, url: &str, mut json: String, context: i64) {
         // в сообщении «вошёл» — пароль: исходный текст и разобранную копию затираем
         let parsed = serde_json::from_str::<serde_json::Value>(&json);
@@ -1706,6 +1878,11 @@ impl Browser {
                     tab.loading = loading;
                     if loading {
                         tab.crashed = false;
+                        // новый документ: захват прежнего кончился вместе с ним
+                        if let Some(link) = &mut tab.efirra_audio {
+                            link.running = false;
+                            link.context = None;
+                        }
                     }
                 }
                 self.refresh(id);
@@ -1725,6 +1902,9 @@ impl Browser {
                     if let (Some(h), Some(tab)) = (&self.history, self.tab(id)) {
                         h.visit(&tab.url, &tab.title);
                     }
+                }
+                if ok {
+                    self.start_tab_audio(id);
                 }
             }
             Event::Failed(id, status, target) => {
@@ -1868,6 +2048,8 @@ impl Browser {
             Event::Password(tab, url, json, context) => {
                 self.password_message(tab, &url, json, context)
             }
+            Event::EfirraAudio(id, pipe) => self.efirra_audio(id, &pipe),
+            Event::TabAudio(id, payload, context) => self.tab_audio_message(id, &payload, context),
             Event::Source(url, json) => {
                 let text = serde_json::from_str::<serde_json::Value>(&json)
                     .ok()
@@ -2290,6 +2472,7 @@ impl Browser {
             last_error: None,
             back_to: None,
             pw_context: None,
+            efirra_audio: None,
         }
     }
 
@@ -2353,6 +2536,7 @@ impl Browser {
             last_error: None,
             back_to: None,
             pw_context: None,
+            efirra_audio: None,
         };
         let at = after.map_or(self.tabs.len(), |i| (i + 1).min(self.tabs.len()));
         self.tabs.insert(at, tab);
@@ -2553,6 +2737,9 @@ impl Browser {
         match result {
             Ok(page) => {
                 tab.page = Some(page);
+                if let Some(link) = &mut tab.efirra_audio {
+                    link.running = false;
+                }
                 if self.stuck.len() < 64 {
                     let now = Instant::now();
                     self.stuck.push((id, now + UNSTARTED_AFTER));
@@ -3295,7 +3482,7 @@ impl Browser {
         let mut changed = false;
         for (list, (sleep, discard)) in lists.zip(times) {
             for tab in list.iter_mut() {
-                if tab.keep_awake || sleeps_never(&never, &tab.url) {
+                if tab.keep_awake || tab.efirra_audio.is_some() || sleeps_never(&never, &tab.url) {
                     continue;
                 }
                 let hidden = tab.hidden_since.map(|t| t.elapsed());
@@ -6533,6 +6720,13 @@ pub fn browser_arguments(settings: &Settings) -> String {
             args.push(format!("--user-agent=\"{}\"", chrome_user_agent(&major)));
         }
     }
+    // проверка звука вкладки за экраном: нажать «Разрешить» там некому. Только с тестовой папкой
+    if std::env::var_os("VERVALIVO_HOME").is_some()
+        && std::env::var_os("VERVALIVO_TEST_TAB_CAPTURE").is_some()
+    {
+        args.push("--auto-accept-this-tab-capture".to_string());
+        args.push("--autoplay-policy=no-user-gesture-required".to_string());
+    }
     args.join(" ")
 }
 
@@ -7039,6 +7233,14 @@ unsafe fn wire_page(
                 };
                 let payload = call["payload"].as_str().unwrap_or_default();
                 let context = call["executionContextId"].as_i64().unwrap_or(0);
+                // звук вкладки для Efirra: канал есть только в мире `tab_audio::WORLD`
+                if call["name"] == crate::tab_audio::BINDING
+                    && payload.len() <= crate::tab_audio::MAX_PAYLOAD
+                    && context != 0
+                {
+                    q.push(Event::TabAudio(id, payload.to_string(), context));
+                    return Ok(());
+                }
                 if call["name"] == PW_BINDING && payload.len() < 8192 && context != 0 {
                     q.push(Event::Password(
                         id,

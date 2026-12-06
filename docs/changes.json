@@ -1,72 +1,224 @@
 [
   {
+    "version": "0.1.6",
+    "date": "2026-12-06",
+    "items": [
+      {
+        "kind": "new",
+        "ru": "Звук одной вкладки для Efirra: канал в её микшере только со звуком выбранной вкладки, вы слышите вкладку как обычно.",
+        "en": "One tab's sound for Efirra: a channel in its mixer with only the chosen tab's sound, while you hear the tab as usual."
+      },
+      {
+        "kind": "improved",
+        "ru": "Снять вкладку можно только после «Разрешить» в окне браузера: сайты не могут сделать это молча, а звук забирает Vervalivo, не сайт.",
+        "en": "A tab can be captured only after Allow in the browser's own prompt: sites cannot do it silently, and Vervalivo takes the sound, not the site."
+      }
+    ]
+  },
+  {
     "version": "0.1.5",
     "date": "2026-12-06",
     "items": [
-      { "kind": "new", "ru": "Показать и скопировать пароль — после подтверждения Windows (Windows Hello или пароль учётной записи); без пароля у Windows — свой пароль Vervalivo или «Пропустить».", "en": "Showing and copying a password needs Windows to confirm it's you (Windows Hello or your account password); without a Windows password — your own Vervalivo password or Skip." },
-      { "kind": "new", "ru": "«Что нового» в настройках: все версии по порядку.", "en": "What's new in settings: every version in order." },
-      { "kind": "new", "ru": "Ошибка сертификата — кнопка «Всё равно перейти» (для сайтов из интернета — с предупреждением, пароли там не подставляются).", "en": "Certificate errors have Go on anyway (for internet sites with a warning, and passwords are not filled there)." },
-      { "kind": "new", "ru": "Поиск по сайту в разрешениях сайтов.", "en": "Search by site in site permissions." },
-      { "kind": "improved", "ru": "Пакет расширения проверяется по подписи CRX3 до распаковки — и при установке, и при обновлении.", "en": "Extension packages are checked by their CRX3 signature before unpacking, on install and on update." },
-      { "kind": "improved", "ru": "Скрипт паролей — в изолированном мире страницы: сайт не может подделать вход и не видит подстановку.", "en": "The password script runs in an isolated world: a site can neither fake a sign-in nor see the fill." },
-      { "kind": "improved", "ru": "Пароли в памяти зашифрованы, временные копии затираются.", "en": "Passwords are encrypted in memory, temporary copies are wiped." },
-      { "kind": "improved", "ru": "Вкладки при запуске ждут расширения (до 4 с) — страницы не остаются недогруженными.", "en": "Tabs wait for extensions on start (up to 4 s), so pages no longer stay half-loaded." },
-      { "kind": "improved", "ru": "Микшер: новая сессия звука подписывается за 2 с, громкость сохраняется между запусками.", "en": "Mixer: a new sound session gets its name within 2 s, and your volume is kept between launches." },
-      { "kind": "fixed", "ru": "Загрузка больше не заменяет страницу ошибкой «Нет сети».", "en": "A download no longer replaces the page with a No internet error." },
-      { "kind": "fixed", "ru": "Нет отдельных «Microsoft Edge WebView2» в Диспетчере задач от прошлых запусков.", "en": "No leftover \"Microsoft Edge WebView2\" entries from earlier launches in Task Manager." },
-      { "kind": "fixed", "ru": "«Сохранить пароль?», закрытая крестиком, снова появляется при следующем входе.", "en": "Save password? closed with the cross comes back on the next sign-in." },
-      { "kind": "fixed", "ru": "Значок закреплённой вкладки — посередине.", "en": "A pinned tab's icon is centered." },
-      { "kind": "fixed", "ru": "Вкладка, открытая только ради загрузки, закрывается сама, когда файл скачан.", "en": "A tab opened only for a download closes itself once the file is downloaded." }
+      {
+        "kind": "new",
+        "ru": "Показать и скопировать пароль — после подтверждения Windows (Windows Hello или пароль учётной записи); без пароля у Windows — свой пароль Vervalivo или «Пропустить».",
+        "en": "Showing and copying a password needs Windows to confirm it's you (Windows Hello or your account password); without a Windows password — your own Vervalivo password or Skip."
+      },
+      {
+        "kind": "new",
+        "ru": "«Что нового» в настройках: все версии по порядку.",
+        "en": "What's new in settings: every version in order."
+      },
+      {
+        "kind": "new",
+        "ru": "Ошибка сертификата — кнопка «Всё равно перейти» (для сайтов из интернета — с предупреждением, пароли там не подставляются).",
+        "en": "Certificate errors have Go on anyway (for internet sites with a warning, and passwords are not filled there)."
+      },
+      {
+        "kind": "new",
+        "ru": "Поиск по сайту в разрешениях сайтов.",
+        "en": "Search by site in site permissions."
+      },
+      {
+        "kind": "improved",
+        "ru": "Пакет расширения проверяется по подписи CRX3 до распаковки — и при установке, и при обновлении.",
+        "en": "Extension packages are checked by their CRX3 signature before unpacking, on install and on update."
+      },
+      {
+        "kind": "improved",
+        "ru": "Скрипт паролей — в изолированном мире страницы: сайт не может подделать вход и не видит подстановку.",
+        "en": "The password script runs in an isolated world: a site can neither fake a sign-in nor see the fill."
+      },
+      {
+        "kind": "improved",
+        "ru": "Пароли в памяти зашифрованы, временные копии затираются.",
+        "en": "Passwords are encrypted in memory, temporary copies are wiped."
+      },
+      {
+        "kind": "improved",
+        "ru": "Вкладки при запуске ждут расширения (до 4 с) — страницы не остаются недогруженными.",
+        "en": "Tabs wait for extensions on start (up to 4 s), so pages no longer stay half-loaded."
+      },
+      {
+        "kind": "improved",
+        "ru": "Микшер: новая сессия звука подписывается за 2 с, громкость сохраняется между запусками.",
+        "en": "Mixer: a new sound session gets its name within 2 s, and your volume is kept between launches."
+      },
+      {
+        "kind": "fixed",
+        "ru": "Загрузка больше не заменяет страницу ошибкой «Нет сети».",
+        "en": "A download no longer replaces the page with a No internet error."
+      },
+      {
+        "kind": "fixed",
+        "ru": "Нет отдельных «Microsoft Edge WebView2» в Диспетчере задач от прошлых запусков.",
+        "en": "No leftover \"Microsoft Edge WebView2\" entries from earlier launches in Task Manager."
+      },
+      {
+        "kind": "fixed",
+        "ru": "«Сохранить пароль?», закрытая крестиком, снова появляется при следующем входе.",
+        "en": "Save password? closed with the cross comes back on the next sign-in."
+      },
+      {
+        "kind": "fixed",
+        "ru": "Значок закреплённой вкладки — посередине.",
+        "en": "A pinned tab's icon is centered."
+      },
+      {
+        "kind": "fixed",
+        "ru": "Вкладка, открытая только ради загрузки, закрывается сама, когда файл скачан.",
+        "en": "A tab opened only for a download closes itself once the file is downloaded."
+      }
     ]
   },
   {
     "version": "0.1.4",
     "date": "2026-12-06",
     "items": [
-      { "kind": "new", "ru": "Обновления подписаны ключом Vervalivo: без верной подписи не ставятся.", "en": "Updates are signed with the Vervalivo key and are not installed without a valid signature." },
-      { "kind": "new", "ru": "«Куда ходит Vervalivo»: все обращения браузера в сеть; SmartScreen и проверки обновлений можно выключить.", "en": "Where Vervalivo connects: every request of the browser itself; SmartScreen and update checks can be turned off." },
-      { "kind": "new", "ru": "Перед установкой расширения — карточка с его разрешениями.", "en": "A card with an extension's permissions before installing it." },
-      { "kind": "improved", "ru": "Список паролей — над полем, с сайтом в заголовке; прячется, когда печатаете сами.", "en": "The password list opens above the field with the site in its header and hides while you type." },
-      { "kind": "improved", "ru": "Скопированный пароль не попадает в журнал буфера и стирается через 30 с.", "en": "A copied password stays out of clipboard history and is cleared after 30 s." },
-      { "kind": "fixed", "ru": "Переход из уснувшей вкладки — сразу, без 3–5 секунд ожидания.", "en": "Leaving a sleeping tab is instant, no 3–5 second wait." },
-      { "kind": "fixed", "ru": "После перезапуска вкладки не висят, панель не тёмная, процессы — в группе Vervalivo.", "en": "After a restart tabs don't hang, the toolbar isn't dark and processes are grouped under Vervalivo." },
-      { "kind": "fixed", "ru": "Загрузки не зависают «качается»; тёмное окно после закрытия окна поверх.", "en": "Downloads no longer stay \"downloading\"; no dark window after closing one on top." }
+      {
+        "kind": "new",
+        "ru": "Обновления подписаны ключом Vervalivo: без верной подписи не ставятся.",
+        "en": "Updates are signed with the Vervalivo key and are not installed without a valid signature."
+      },
+      {
+        "kind": "new",
+        "ru": "«Куда ходит Vervalivo»: все обращения браузера в сеть; SmartScreen и проверки обновлений можно выключить.",
+        "en": "Where Vervalivo connects: every request of the browser itself; SmartScreen and update checks can be turned off."
+      },
+      {
+        "kind": "new",
+        "ru": "Перед установкой расширения — карточка с его разрешениями.",
+        "en": "A card with an extension's permissions before installing it."
+      },
+      {
+        "kind": "improved",
+        "ru": "Список паролей — над полем, с сайтом в заголовке; прячется, когда печатаете сами.",
+        "en": "The password list opens above the field with the site in its header and hides while you type."
+      },
+      {
+        "kind": "improved",
+        "ru": "Скопированный пароль не попадает в журнал буфера и стирается через 30 с.",
+        "en": "A copied password stays out of clipboard history and is cleared after 30 s."
+      },
+      {
+        "kind": "fixed",
+        "ru": "Переход из уснувшей вкладки — сразу, без 3–5 секунд ожидания.",
+        "en": "Leaving a sleeping tab is instant, no 3–5 second wait."
+      },
+      {
+        "kind": "fixed",
+        "ru": "После перезапуска вкладки не висят, панель не тёмная, процессы — в группе Vervalivo.",
+        "en": "After a restart tabs don't hang, the toolbar isn't dark and processes are grouped under Vervalivo."
+      },
+      {
+        "kind": "fixed",
+        "ru": "Загрузки не зависают «качается»; тёмное окно после закрытия окна поверх.",
+        "en": "Downloads no longer stay \"downloading\"; no dark window after closing one on top."
+      }
     ]
   },
   {
     "version": "0.1.3",
     "date": "2026-12-01",
     "items": [
-      { "kind": "improved", "ru": "«Запретить навсегда» — на весь сайт со всеми поддоменами.", "en": "Always block covers the whole site with all its subdomains." },
-      { "kind": "improved", "ru": "Мало памяти — уснувшие вкладки выгружаются сразу.", "en": "When memory is low, sleeping tabs are unloaded right away." },
-      { "kind": "fixed", "ru": "Автоскрытая панель задач выезжает над развёрнутым окном.", "en": "The auto-hidden taskbar slides out over a maximized window." },
-      { "kind": "fixed", "ru": "Ссылка на файл в новой вкладке — без страницы ошибки.", "en": "A file link in a new tab no longer shows an error page." }
+      {
+        "kind": "improved",
+        "ru": "«Запретить навсегда» — на весь сайт со всеми поддоменами.",
+        "en": "Always block covers the whole site with all its subdomains."
+      },
+      {
+        "kind": "improved",
+        "ru": "Мало памяти — уснувшие вкладки выгружаются сразу.",
+        "en": "When memory is low, sleeping tabs are unloaded right away."
+      },
+      {
+        "kind": "fixed",
+        "ru": "Автоскрытая панель задач выезжает над развёрнутым окном.",
+        "en": "The auto-hidden taskbar slides out over a maximized window."
+      },
+      {
+        "kind": "fixed",
+        "ru": "Ссылка на файл в новой вкладке — без страницы ошибки.",
+        "en": "A file link in a new tab no longer shows an error page."
+      }
     ]
   },
   {
     "version": "0.1.2",
     "date": "2026-12-01",
     "items": [
-      { "kind": "fixed", "ru": "Свой значок в микшере и на панели задач.", "en": "Its own icon in the mixer and on the taskbar." },
-      { "kind": "fixed", "ru": "Вкладка, открытая при выходе, не остаётся чёрной после перезапуска.", "en": "The tab open at exit no longer stays black after a restart." },
-      { "kind": "fixed", "ru": "Группы без лишней черты, меню группы закрывается вторым щелчком.", "en": "Groups without an extra underline; the group menu closes on a second click." }
+      {
+        "kind": "fixed",
+        "ru": "Свой значок в микшере и на панели задач.",
+        "en": "Its own icon in the mixer and on the taskbar."
+      },
+      {
+        "kind": "fixed",
+        "ru": "Вкладка, открытая при выходе, не остаётся чёрной после перезапуска.",
+        "en": "The tab open at exit no longer stays black after a restart."
+      },
+      {
+        "kind": "fixed",
+        "ru": "Группы без лишней черты, меню группы закрывается вторым щелчком.",
+        "en": "Groups without an extra underline; the group menu closes on a second click."
+      }
     ]
   },
   {
     "version": "0.1.1",
     "date": "2026-12-01",
     "items": [
-      { "kind": "new", "ru": "«Vervalivo» в микшере громкости, «Запретить навсегда», вкладки в группу перетаскиванием.", "en": "\"Vervalivo\" in the volume mixer, Always block, dragging tabs into groups." },
-      { "kind": "new", "ru": "Новая страница ошибки с рисунком.", "en": "A new error page with a drawing." },
-      { "kind": "improved", "ru": "Сайты, которые вы слушали, после перезапуска звучат сразу; Ctrl+Shift+T возвращает прошлую сессию.", "en": "Sites you listened to play sound right after a restart; Ctrl+Shift+T brings back the last session." },
-      { "kind": "fixed", "ru": "Вкладки грузятся после перезапуска; окна расширений открываются вкладкой.", "en": "Tabs load after a restart; extension windows open as tabs." }
+      {
+        "kind": "new",
+        "ru": "«Vervalivo» в микшере громкости, «Запретить навсегда», вкладки в группу перетаскиванием.",
+        "en": "\"Vervalivo\" in the volume mixer, Always block, dragging tabs into groups."
+      },
+      {
+        "kind": "new",
+        "ru": "Новая страница ошибки с рисунком.",
+        "en": "A new error page with a drawing."
+      },
+      {
+        "kind": "improved",
+        "ru": "Сайты, которые вы слушали, после перезапуска звучат сразу; Ctrl+Shift+T возвращает прошлую сессию.",
+        "en": "Sites you listened to play sound right after a restart; Ctrl+Shift+T brings back the last session."
+      },
+      {
+        "kind": "fixed",
+        "ru": "Вкладки грузятся после перезапуска; окна расширений открываются вкладкой.",
+        "en": "Tabs load after a restart; extension windows open as tabs."
+      }
     ]
   },
   {
     "version": "0.1.0",
     "date": "2026-12-01",
     "items": [
-      { "kind": "new", "ru": "Первый выпуск: вкладки, окна, пространства, сон вкладок, закладки, история, пароли, загрузки, перевод, темы, расширения из Chrome Web Store, перенос из других браузеров.", "en": "First release: tabs, windows, spaces, sleeping tabs, bookmarks, history, passwords, downloads, translation, themes, Chrome Web Store extensions, moving in from other browsers." }
+      {
+        "kind": "new",
+        "ru": "Первый выпуск: вкладки, окна, пространства, сон вкладок, закладки, история, пароли, загрузки, перевод, темы, расширения из Chrome Web Store, перенос из других браузеров.",
+        "en": "First release: tabs, windows, spaces, sleeping tabs, bookmarks, history, passwords, downloads, translation, themes, Chrome Web Store extensions, moving in from other browsers."
+      }
     ]
   }
 ]

@@ -3,12 +3,16 @@
 //! профиля). Команды — `WM_COPYDATA` с меткой `MAGIC` и JSON в UTF-16, окно ищется по классу:
 //! - `{"cmd":"open","url":"…","neverSleep":false,"background":false}` — открыть вкладку;
 //!   она не засыпает никогда, `neverSleep` — ещё и сайт в «не усыплять»;
-//! - `{"cmd":"tabs"}` — список вкладок в `efirra-tabs.json` папки данных, файл готов до ответа.
+//! - `{"cmd":"tabs"}` — список вкладок в `efirra-tabs.json` папки данных, файл готов до ответа;
+//! - `{"cmd":"tabAudio","tab":…,"url":"…","pipe":"…"}` — слать звук вкладки в канал Efirra
+//!   (`tab_audio`); ответ 1 — вкладка есть и подключимся, 0 — нет или человек недавно отказал.
 //!
 //! Подробно для Efirra — `docs/EFIRRA.md`.
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
@@ -16,10 +20,53 @@ use serde_json::{json, Value};
 pub const MAGIC: usize = 0x565A_4F32;
 const KEY: &str = r"Software\Vervalivo";
 
+/// Человек нажал «Отмена» в окне захвата: столько не спрашиваем снова, хоть Efirra и просит.
+const DECLINED_FOR: Duration = Duration::from_secs(120);
+
 thread_local! {
     /// Готовый список вкладок (обновляется с панелью) и папка, куда его писать.
     static TABS: RefCell<String> = RefCell::new("[]".into());
     static ROOT: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
+    /// Вкладки, звук которых человек не дал снять, и когда.
+    static DECLINED: RefCell<HashMap<u32, Instant>> = RefCell::new(HashMap::new());
+}
+
+/// Что Efirra попросила.
+#[derive(Debug, PartialEq)]
+pub enum Ask {
+    Open(Open),
+    /// Слать звук вкладки в канал Efirra.
+    TabAudio {
+        tab: u32,
+        pipe: String,
+    },
+}
+
+/// Человек отказал в захвате вкладки: Efirra будет спрашивать снова, но окно не всплывёт раньше срока.
+pub fn decline(tab: u32) {
+    DECLINED.with(|d| {
+        let mut d = d.borrow_mut();
+        d.retain(|_, at| at.elapsed() < DECLINED_FOR);
+        d.insert(tab, Instant::now());
+    });
+}
+
+fn declined(tab: u32) -> bool {
+    DECLINED.with(|d| {
+        d.borrow()
+            .get(&tab)
+            .is_some_and(|at| at.elapsed() < DECLINED_FOR)
+    })
+}
+
+/// Вкладка по номеру, нет — первая с тем же адресом: номера меняются после перезапуска.
+fn find_tab(tab: u64, url: &str) -> Option<u32> {
+    let list: Vec<Value> = TABS.with(|t| serde_json::from_str(&t.borrow())).ok()?;
+    let id = |v: &Value| v["id"].as_u64().and_then(|n| u32::try_from(n).ok());
+    list.iter()
+        .find(|v| v["id"].as_u64() == Some(tab))
+        .or_else(|| list.iter().find(|v| v["url"].as_str() == Some(url)))
+        .and_then(id)
 }
 
 /// Что Efirra попросила открыть.
@@ -38,8 +85,8 @@ pub fn cache_tabs(list: Value) {
     TABS.with(|t| *t.borrow_mut() = list.to_string());
 }
 
-/// Команда из WM_COPYDATA. `Some(open)` — открыть вкладку; `true` — команда наша и принята.
-pub fn handle(text: &str) -> (bool, Option<Open>) {
+/// Команда из WM_COPYDATA. `Some(ask)` — что сделать; `true` — команда наша и принята.
+pub fn handle(text: &str) -> (bool, Option<Ask>) {
     let Ok(v) = serde_json::from_str::<Value>(text) else {
         return (false, None);
     };
@@ -66,12 +113,29 @@ pub fn handle(text: &str) -> (bool, Option<Open>) {
             }
             (
                 true,
-                Some(Open {
+                Some(Ask::Open(Open {
                     url: url.to_string(),
                     never_sleep: v["neverSleep"].as_bool().unwrap_or(false),
                     background: v["background"].as_bool().unwrap_or(false),
-                }),
+                })),
             )
+        }
+        Some("tabAudio") => {
+            let pipe = v["pipe"].as_str().unwrap_or_default();
+            let url = v["url"].as_str().unwrap_or_default();
+            if !crate::tab_audio::pipe_ok(pipe) || url.len() > 8192 {
+                return (false, None);
+            }
+            match find_tab(v["tab"].as_u64().unwrap_or(u64::MAX), url) {
+                Some(tab) if !declined(tab) => (
+                    true,
+                    Some(Ask::TabAudio {
+                        tab,
+                        pipe: pipe.to_string(),
+                    }),
+                ),
+                _ => (false, None),
+            }
         }
         _ => (false, None),
     }
@@ -91,6 +155,8 @@ pub fn register(root: &Path, class: &str, args: &str) {
         ("Version", env!("CARGO_PKG_VERSION").to_string()),
         // параметры окружения WebView2, кроме расширений и схемы `vervalivo`: см. docs/EFIRRA.md
         ("BrowserArguments", args.to_string()),
+        // что умеем сверх `open` и `tabs`: Efirra показывает «Вкладка Vervalivo…» в микшере
+        ("Features", "tabAudio".to_string()),
     ];
     for (name, value) in values {
         if let Err(e) = unsafe { crate::default::write(KEY, name, &value) } {
@@ -116,11 +182,11 @@ mod tests {
         assert!(ok);
         assert_eq!(
             open,
-            Some(Open {
+            Some(Ask::Open(Open {
                 url: "https://www.twitch.tv/x".into(),
                 never_sleep: true,
                 background: false
-            })
+            }))
         );
         assert_eq!(
             handle(r#"{"cmd":"open","url":"vervalivo://passwords"}"#),
@@ -140,5 +206,30 @@ mod tests {
         let text = std::fs::read_to_string(dir.join("efirra-tabs.json")).unwrap();
         assert!(text.contains("https://a.b/"));
         let _ = std::fs::remove_dir_all(&dir);
+
+        // звук вкладки: по номеру, иначе по адресу; чужой канал и отказ — нет
+        let pipe = r"\\.\pipe\efirra-tab-audio-1-0-ab";
+        let ask = |tab: u64, url: &str| {
+            handle(&json!({ "cmd": "tabAudio", "tab": tab, "url": url, "pipe": pipe }).to_string())
+        };
+        let want = (
+            true,
+            Some(Ask::TabAudio {
+                tab: 3,
+                pipe: pipe.to_string(),
+            }),
+        );
+        assert_eq!(ask(3, "https://other/"), want);
+        assert_eq!(ask(99, "https://a.b/"), want);
+        assert_eq!(ask(99, "https://other/"), (false, None));
+        assert_eq!(
+            handle(
+                &json!({ "cmd": "tabAudio", "tab": 3, "url": "", "pipe": r"\\.\pipe\x" })
+                    .to_string()
+            ),
+            (false, None)
+        );
+        decline(3);
+        assert_eq!(ask(3, "https://a.b/"), (false, None));
     }
 }
