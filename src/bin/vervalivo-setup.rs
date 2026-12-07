@@ -1,5 +1,8 @@
-//! Установщик Vervalivo: один файл без прав администратора. Сам браузер дописан в конец этого
-//! файла (`scripts/release.ps1`): [установщик][vervalivo.exe][длина, 8 байт][метка, 8 байт].
+//! Установщик Vervalivo: один файл, ставит только для этого пользователя. Права администратора —
+//! один запрос UAC на сертификат пакета (`package`): с пакетом Диспетчер задач показывает браузер
+//! и все процессы WebView2 одной строкой. Отказ — браузер всё равно ставится.
+//! Сам браузер дописан в конец этого файла (`scripts/release.ps1`):
+//! [установщик][vervalivo.exe][длина, 8 байт][метка, 8 байт].
 //! Установленная копия без браузера в хвосте — это `uninstall.exe`, она же удаляет.
 //!
 //! без аргументов                     окно установки: папка, ярлыки, запуск
@@ -9,31 +12,40 @@
 
 #![windows_subsystem = "windows"]
 
+#[path = "setup/package.rs"]
+mod package;
+
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 
 use windows::core::{w, Interface, HSTRING, PCWSTR, PWSTR};
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Foundation::{E_FAIL, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     CreateFontIndirectW, GetStockObject, COLOR_WINDOW, HBRUSH, HFONT, WHITE_BRUSH,
 };
+use windows::Win32::Storage::EnhancedStorage::PKEY_AppUserModel_ID;
+use windows::Win32::System::Com::StructuredStorage::{
+    PROPVARIANT, PROPVARIANT_0, PROPVARIANT_0_0, PROPVARIANT_0_0_0,
+};
 use windows::Win32::System::Com::{
     CoCreateInstance, CoInitializeEx, CoTaskMemFree, IPersistFile, CLSCTX_INPROC_SERVER,
-    COINIT_APARTMENTTHREADED,
+    COINIT_APARTMENTTHREADED, STGM_READWRITE,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Registry::{
     RegCloseKey, RegCreateKeyExW, RegDeleteKeyValueW, RegDeleteTreeW, RegSetValueExW, HKEY,
     HKEY_CURRENT_USER, KEY_WRITE, REG_DWORD, REG_OPTION_NON_VOLATILE, REG_SZ,
 };
+use windows::Win32::System::Variant::{VT_EMPTY, VT_LPWSTR};
 use windows::Win32::UI::HiDpi::{
     GetDpiForSystem, SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
+use windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore;
 use windows::Win32::UI::Shell::{
-    FOLDERID_Desktop, FOLDERID_LocalAppData, FOLDERID_Programs, FileOpenDialog, IFileOpenDialog,
-    IShellLinkW, SHGetKnownFolderPath, ShellExecuteW, ShellLink, FOS_FORCEFILESYSTEM,
-    FOS_PICKFOLDERS, KNOWN_FOLDER_FLAG, SIGDN_FILESYSPATH,
+    FOLDERID_Desktop, FOLDERID_LocalAppData, FOLDERID_Programs, FOLDERID_RoamingAppData,
+    FileOpenDialog, IFileOpenDialog, IShellLinkW, SHGetKnownFolderPath, ShellExecuteW, ShellLink,
+    FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, KNOWN_FOLDER_FLAG, SIGDN_FILESYSPATH,
 };
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -61,6 +73,8 @@ struct Words {
     close: &'static str,
     remove_data: &'static str,
     done_install: &'static str,
+    no_group: &'static str,
+    group_failed: &'static str,
     done_remove: &'static str,
     failed: &'static str,
     no_payload: &'static str,
@@ -82,11 +96,13 @@ const RU: Words = Words {
     close: "Закрыть",
     remove_data: "Удалить и мои данные: вкладки, закладки, пароли, историю",
     done_install: "Готово: Vervalivo установлен.",
+    no_group: "Готово, но без сертификата: процессы браузера в Диспетчере задач — отдельными строками.",
+    group_failed: "Готово, но процессы браузера в Диспетчере задач — отдельными строками:",
     done_remove: "Готово: Vervalivo удалён.",
     failed: "Не получилось",
     no_payload: "В установщике нет самого браузера: скачай установщик заново.",
-    intro: "Браузер ставится без прав администратора, только для тебя. Обновляется сам.",
-    intro_remove: "Браузер, ярлыки и его регистрация в Windows будут удалены.",
+    intro: "Ставится только для тебя и обновляется сам. Windows один раз спросит про сертификат             Vervalivo: с ним браузер — одна строка в Диспетчере задач.",
+    intro_remove: "Браузер, ярлыки, его регистрация и сертификат в Windows будут удалены.",
 };
 
 const EN: Words = Words {
@@ -103,11 +119,13 @@ const EN: Words = Words {
     close: "Close",
     remove_data: "Also remove my data: tabs, bookmarks, passwords, history",
     done_install: "Done: Vervalivo is installed.",
+    no_group: "Done, but without the certificate: the browser's processes are separate entries in Task Manager.",
+    group_failed: "Done, but the browser's processes stay separate entries in Task Manager:",
     done_remove: "Done: Vervalivo is removed.",
     failed: "Failed",
     no_payload: "The browser is missing from this installer: download it again.",
-    intro: "Installs without administrator rights, just for you. Updates itself.",
-    intro_remove: "The browser, its shortcuts and its Windows registration will be removed.",
+    intro: "Installs just for you and updates itself. Windows asks once about the Vervalivo             certificate: with it the browser is one entry in Task Manager.",
+    intro_remove: "The browser, its shortcuts, its Windows registration and certificate will be removed.",
 };
 
 fn words() -> &'static Words {
@@ -232,7 +250,9 @@ enum RegValue {
 
 // ---------- ярлык ----------
 
-fn make_shortcut(link: &Path, target: &Path) -> Result<(), String> {
+/// `aumid` — AppUserModelID пакета: окно браузера с пакетом носит его, и ярлык с тем же
+/// значением — та же кнопка на панели задач, а не вторая рядом.
+fn make_shortcut(link: &Path, target: &Path, aumid: Option<&str>) -> Result<(), String> {
     if let Some(parent) = link.parent() {
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
@@ -246,9 +266,76 @@ fn make_shortcut(link: &Path, target: &Path) -> Result<(), String> {
             let _ = shell.SetWorkingDirectory(&HSTRING::from(dir.as_os_str()));
         }
         let _ = shell.SetDescription(&HSTRING::from(APP));
+        set_aumid(&shell, aumid)?;
         let file: IPersistFile = shell.cast().map_err(|e| e.to_string())?;
         file.Save(&HSTRING::from(link.as_os_str()), true)
             .map_err(|e| e.to_string())
+    }
+}
+
+/// AppUserModelID ярлыка; `None` — убрать (пакета нет: у окна ID по пути exe, как у ярлыка без него).
+fn set_aumid(shell: &IShellLinkW, aumid: Option<&str>) -> Result<(), String> {
+    unsafe {
+        let store: IPropertyStore = shell.cast().map_err(|e| e.to_string())?;
+        // строка наша и живёт до конца вызова, SetValue её копирует. ManuallyDrop: у PROPVARIANT
+        // свой Drop (PropVariantClear), он отдал бы нашу строку CoTaskMemFree — порча кучи
+        let text = HSTRING::from(aumid.unwrap_or_default());
+        let value = std::mem::ManuallyDrop::new(PROPVARIANT {
+            Anonymous: PROPVARIANT_0 {
+                Anonymous: std::mem::ManuallyDrop::new(PROPVARIANT_0_0 {
+                    vt: if aumid.is_some() { VT_LPWSTR } else { VT_EMPTY },
+                    Anonymous: PROPVARIANT_0_0_0 {
+                        pwszVal: PWSTR(text.as_ptr() as *mut u16),
+                    },
+                    ..Default::default()
+                }),
+            },
+        });
+        store
+            .SetValue(&PKEY_AppUserModel_ID, &*value)
+            .and_then(|_| store.Commit())
+            .map_err(|e| e.to_string())
+    }
+}
+
+/// Ярлыки Vervalivo, закреплённые на панели задач: им тот же AppUserModelID, что у окна, иначе
+/// запущенный браузер — вторая кнопка рядом с закреплённой.
+fn update_pins(exe: &Path, aumid: Option<&str>) {
+    let Some(roaming) = known(&FOLDERID_RoamingAppData) else {
+        return;
+    };
+    let dir = roaming.join(r"Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar");
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for link in entries.flatten().map(|e| e.path()) {
+        if link
+            .extension()
+            .is_some_and(|x| x.eq_ignore_ascii_case("lnk"))
+        {
+            let _ = update_pin(&link, exe, aumid);
+        }
+    }
+}
+
+fn update_pin(link: &Path, exe: &Path, aumid: Option<&str>) -> windows::core::Result<()> {
+    unsafe {
+        let shell: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
+        let file: IPersistFile = shell.cast()?;
+        file.Load(&HSTRING::from(link.as_os_str()), STGM_READWRITE)?;
+        let mut target = [0u16; 1024];
+        shell.GetPath(&mut target, std::ptr::null_mut(), 0)?;
+        let n = target.iter().position(|&c| c == 0).unwrap_or(target.len());
+        let target = PathBuf::from(String::from_utf16_lossy(&target[..n]));
+        let same = |a: &Path, b: &Path| {
+            a.to_string_lossy()
+                .eq_ignore_ascii_case(&b.to_string_lossy())
+        };
+        if !same(&target, exe) {
+            return Ok(());
+        }
+        set_aumid(&shell, aumid).map_err(|_| windows::core::Error::from(E_FAIL))?;
+        file.Save(PCWSTR::null(), true)
     }
 }
 
@@ -261,7 +348,13 @@ struct Choice {
     launch: bool,
 }
 
-fn install(choice: &Choice) -> Result<(), String> {
+/// Ставит браузер. Ответ — чем кончилась регистрация пакета (`None` — в проверке её нет).
+/// `ask` — можно спросить права администратора на сертификат пакета (UAC).
+fn install(
+    choice: &Choice,
+    window: Option<HWND>,
+    ask: bool,
+) -> Result<Option<package::Outcome>, String> {
     let (stub, payload) = own_parts()?;
     let payload = payload.ok_or(words().no_payload)?;
     let dir = &choice.dir;
@@ -283,16 +376,24 @@ fn install(choice: &Choice) -> Result<(), String> {
         let _ = std::fs::rename(&uninstaller, dir.join("uninstall.old.exe"));
     }
     std::fs::write(&uninstaller, &stub).map_err(|e| format!("{UNINSTALLER}: {e}"))?;
+    let outcome = (!test_mode()).then(|| package::register(dir, window, ask));
+    let aumid = match &outcome {
+        Some(package::Outcome::Ready(id)) => Some(id.as_str()),
+        _ => None,
+    };
     let (start, desk) = shortcut_paths(dir);
     if choice.start_menu {
-        make_shortcut(&start, &exe)?;
+        make_shortcut(&start, &exe, aumid)?;
     } else {
         let _ = std::fs::remove_file(&start);
     }
     if choice.desktop {
-        make_shortcut(&desk, &exe)?;
+        make_shortcut(&desk, &exe, aumid)?;
     } else {
         let _ = std::fs::remove_file(&desk);
+    }
+    if !test_mode() {
+        update_pins(&exe, aumid);
     }
     let key = uninstall_key();
     let text = |s: &str| RegValue::Text(s.to_string());
@@ -332,7 +433,7 @@ fn install(choice: &Choice) -> Result<(), String> {
             );
         }
     }
-    Ok(())
+    Ok(outcome)
 }
 
 /// Ветки реестра, которые пишет сам браузер: регистрация в Windows и адрес для Efirra.
@@ -343,7 +444,8 @@ const BROWSER_KEYS: [&str; 4] = [
     r"Software\Vervalivo",
 ];
 
-fn uninstall(dir: &Path, data: bool) -> Result<(), String> {
+/// `ask` — можно спросить права администратора, чтобы убрать сертификат пакета (UAC).
+fn uninstall(dir: &Path, data: bool, window: Option<HWND>, ask: bool) -> Result<(), String> {
     let exe = dir.join(EXE);
     // открытый браузер не удалить: человек закрывает его сам
     if exe.exists() {
@@ -355,6 +457,11 @@ fn uninstall(dir: &Path, data: bool) -> Result<(), String> {
         }
     }
     let _ = std::fs::remove_file(dir.join("vervalivo.old.exe"));
+    if !test_mode() {
+        // браузер уже закрыт (проверено выше): Windows закрыла бы его вместе с пакетом
+        let _ = package::unregister();
+        let _ = package::untrust(window, ask);
+    }
     let (start, desk) = shortcut_paths(dir);
     let _ = std::fs::remove_file(start);
     let _ = std::fs::remove_file(desk);
@@ -472,7 +579,8 @@ fn on_ok(window: HWND) {
             .ok()
             .and_then(|p| p.parent().map(Path::to_path_buf))
             .unwrap_or_default();
-        uninstall(&dir, checked(window, ID_DATA)).map(|_| w.done_remove)
+        uninstall(&dir, checked(window, ID_DATA), Some(window), true)
+            .map(|_| w.done_remove.to_string())
     } else {
         let choice = Choice {
             dir: PathBuf::from(text_of(window, ID_DIR).trim()),
@@ -480,12 +588,17 @@ fn on_ok(window: HWND) {
             desktop: checked(window, ID_DESK),
             launch: checked(window, ID_LAUNCH),
         };
-        install(&choice).map(|_| w.done_install)
+        set_text(window, ID_STATUS, "…");
+        install(&choice, Some(window), true).map(|outcome| match outcome {
+            Some(package::Outcome::Declined) => w.no_group.to_string(),
+            Some(package::Outcome::Failed(e)) => format!("{} {e}", w.group_failed),
+            _ => w.done_install.to_string(),
+        })
     };
     match result {
         Ok(done) => {
             DONE.set(true);
-            set_text(window, ID_STATUS, done);
+            set_text(window, ID_STATUS, &done);
             set_text(window, ID_OK, w.close);
             unsafe {
                 let _ = ShowWindow(item(window, ID_CANCEL), SW_HIDE);
@@ -767,14 +880,20 @@ fn main() {
                         .map(Path::to_path_buf)
                 })
                 .unwrap_or_default();
-            uninstall(&dir, false)
+            uninstall(&dir, false, None, false)
         } else {
-            install(&Choice {
-                dir: dir.unwrap_or_else(default_dir),
-                start_menu: true,
-                desktop: true,
-                launch: false,
-            })
+            // без окна UAC не спрашиваем: пакет — только если сертификат уже доверен
+            install(
+                &Choice {
+                    dir: dir.unwrap_or_else(default_dir),
+                    start_menu: true,
+                    desktop: true,
+                    launch: false,
+                },
+                None,
+                false,
+            )
+            .map(|_| ())
         };
         std::process::exit(if result.is_ok() { 0 } else { 1 });
     }
@@ -784,6 +903,20 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Ярлык с AppUserModelID пакета и без него (пакета нет — ID убирается).
+    #[test]
+    fn shortcut_aumid() {
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        }
+        let dir = std::env::temp_dir().join(format!("vervalivo-lnk-{}", std::process::id()));
+        let link = dir.join("Vervalivo.lnk");
+        let target = std::env::current_exe().unwrap();
+        make_shortcut(&link, &target, Some("Vervalivo_t1msny7chejhj!Vervalivo")).unwrap();
+        make_shortcut(&link, &target, None).unwrap();
+        let _ = std::fs::remove_dir_all(dir);
+    }
 
     #[test]
     fn payload_round_trip() {

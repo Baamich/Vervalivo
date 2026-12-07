@@ -44,8 +44,8 @@ It is made to stay out of the way while something heavier runs — a game or a s
 ## Install
 
 1. Download `Vervalivo-Setup-<version>.exe` from [Releases](https://github.com/Baamich/Vervalivo/releases/latest).
-2. Run it: choose a folder, Start menu and desktop shortcuts. No administrator rights needed — it installs for your user only.
-3. To remove: Windows Settings → Apps → Vervalivo.
+2. Run it: choose a folder, Start menu and desktop shortcuts. It installs for your user only. Windows asks once for administrator rights (a prompt from CertUtil) to trust the Vervalivo package certificate ([keys/package.cer](keys/package.cer)): with it Task Manager shows the browser and all its WebView2 processes as one entry. Say no and Vervalivo still installs; its processes are just separate entries.
+3. To remove: Windows Settings → Apps → Vervalivo (it removes the package and the certificate too).
 
 `Vervalivo-<version>.exe` is the same browser without an installer (portable). Each file has a `.sha256` and a `.sig` next to it — see [Verifying a download](#verifying-a-download).
 
@@ -60,7 +60,7 @@ Every release file has a `.sha256` and a `.sig` next to it. The `.sig` is an ECD
 To check a file yourself (Windows PowerShell, in the folder with the downloads):
 
 ```powershell
-$v = "0.1.7"; $f = "Vervalivo-Setup-$v.exe"; $kind = "vervalivo-setup"   # portable: "Vervalivo-$v.exe", "vervalivo-update"
+$v = "0.1.8"; $f = "Vervalivo-Setup-$v.exe"; $kind = "vervalivo-setup"   # portable: "Vervalivo-$v.exe", "vervalivo-update"
 $key = (Invoke-RestMethod "https://raw.githubusercontent.com/Baamich/Vervalivo/v$v/keys/release-p256.pub").Trim().Split("`n")[0]
 $bytes = { param($s) [byte[]](-split ($s.Trim() -replace '..', '0x$& ')) }
 $blob = [byte[]](0x45, 0x43, 0x53, 0x31, 0x20, 0, 0, 0) + (& $bytes $key)

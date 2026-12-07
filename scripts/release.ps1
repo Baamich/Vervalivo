@@ -16,6 +16,10 @@ if (-not $releaseKey) { throw "no release key: run scripts\release-key.ps1 (or -
 $pubBlob = ([System.Security.Cryptography.X509Certificates.ECDsaCertificateExtensions]::GetECDsaPublicKey($releaseKey)).Key.Export([System.Security.Cryptography.CngKeyBlobFormat]::EccPublicBlob)
 $pubHex = -join ($pubBlob[8..($pubBlob.Length - 1)] | ForEach-Object { $_.ToString("x2") })
 if (@(Get-Content (Join-Path $root "keys\release-p256.pub")) -notcontains $pubHex) { throw "release key is not in keys\release-p256.pub" }
+# package built into the installer (scripts\package.ps1): signed by the certificate next to it
+$packageCer = New-Object Security.Cryptography.X509Certificates.X509Certificate2((Join-Path $root "keys\package.cer"))
+$packageSigner = (Get-AuthenticodeSignature (Join-Path $root "package\Vervalivo.msix")).SignerCertificate
+if (-not $packageSigner -or $packageSigner.Thumbprint -ne $packageCer.Thumbprint) { throw "package\Vervalivo.msix is not signed by keys\package.cer: run scripts\package.ps1" }
 cargo fmt --check
 if ($LASTEXITCODE -ne 0) { throw "cargo fmt" }
 cargo clippy --all-targets -- -D warnings

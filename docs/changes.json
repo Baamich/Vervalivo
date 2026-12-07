@@ -1,5 +1,16 @@
 [
   {
+    "version": "0.1.8",
+    "date": "2026-12-07",
+    "items": [
+      {
+        "kind": "fixed",
+        "ru": "В Диспетчере задач Vervalivo — одна строка со всеми своими процессами: вкладки, видео, звук и сеть движка больше не висят отдельными «Microsoft Edge WebView2». Установщик один раз спрашивает разрешение Windows на сертификат Vervalivo.",
+        "en": "Task Manager shows Vervalivo as one entry with all its processes: tabs, video, sound and network of the engine are no longer separate Microsoft Edge WebView2 entries. The installer asks Windows once to allow the Vervalivo certificate."
+      }
+    ]
+  },
+  {
     "version": "0.1.7",
     "date": "2026-12-07",
     "items": [
