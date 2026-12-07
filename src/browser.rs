@@ -120,9 +120,6 @@ fn memory_load() -> Option<u32> {
 pub const STUCK_TIMER: usize = 8;
 /// Не ждать расширения запуска дольше этого: первые переходы вкладок идут сами.
 pub const EXT_READY_TIMER: usize = 11;
-/// Ещё раз подписать звук в микшере: сессия звука иногда появляется позже, чем вкладка
-/// сообщила о звуке.
-pub const MIXER_TIMER: usize = 9;
 /// Стереть скопированный пароль из буфера обмена.
 pub const CLIP_TIMER: usize = 10;
 /// Через сколько смотреть, не повисла ли первая загрузка (сайт так и не ответил).
@@ -262,8 +259,6 @@ pub enum Event {
     TargetCreated(String),
     /// Пора проверить новые страницы: не повисла ли первая загрузка.
     StuckCheck,
-    /// Пора ещё раз подписать сессии звука в микшере.
-    NameAudio,
     /// Пора стереть скопированный пароль из буфера обмена.
     ClearClipboard,
     /// Расширения запуска встали (или не дождались — по таймеру): первые переходы вкладок можно.
@@ -685,17 +680,12 @@ const PASSWORD_SCRIPT: &str = r#"(() => {
     const el = [...document.querySelectorAll("input")].find((i) => userLike(i) && i.value.trim());
     return el ? el.value.trim() : "";
   };
-  // одно нажатие «Войти» шлёт и click, и submit: тот же вход за 3 с — один раз. Позже —
-  // снова (закрыли карточку «Сохранить?» крестиком и нажали «Войти» ещё раз)
-  let sent = "", sentAt = 0;
+  // одно нажатие «Войти» шлёт и click, и submit: второй раз то же самое ничего не меняет
+  // (карточка уже стоит). Закрыли её крестиком и сразу нажали «Войти» снова — карточка снова
   const grab = (pw) => {
     if (!pw || !pw.value) return;
     const u = userBefore(pw);
     const name = (u && u.value.trim()) || filledUser() || lastUser;
-    const key = name + "\n" + pw.value;
-    if (key === sent && Date.now() - sentAt < 3000) return;
-    sent = key;
-    sentAt = Date.now();
     post({ kind: "seen", username: name, password: pw.value });
   };
   addEventListener("submit", (e) => grab(passwordOf(e.target)), true);
@@ -748,8 +738,6 @@ const PASSWORD_SCRIPT: &str = r#"(() => {
     if (f.username) lastUser = f.username;
     open = false;
     skip = document.activeElement !== target.pw;
-    sent = (target.user ? f.username : "") + "\n" + f.password;
-    sentAt = Date.now();
     target.pw.focus();
   };
 })();"#;
@@ -769,6 +757,15 @@ struct Popup {
 }
 
 impl Browser {
+    /// Процесс браузера WebView2 (движок), 0 — не узнали.
+    pub fn engine_pid(&self) -> u32 {
+        let mut pid = 0u32;
+        unsafe {
+            let _ = self.chrome_view.BrowserProcessId(&mut pid);
+        }
+        pid
+    }
+
     pub fn new(
         window: HWND,
         host: HWND,
@@ -2339,15 +2336,6 @@ impl Browser {
             }
             Event::Adopt => self.adopt_request(),
             Event::StuckCheck => self.check_stuck(),
-            Event::NameAudio => {
-                if self.audible() {
-                    self.name_audio();
-                } else {
-                    unsafe {
-                        let _ = KillTimer(Some(self.host), MIXER_TIMER);
-                    }
-                }
-            }
             Event::ExtensionsReady => self.extensions_ready(),
             Event::Auth(code) => self.auth_done(code),
             Event::ClearClipboard => {
@@ -3244,7 +3232,6 @@ impl Browser {
     }
 
     fn refresh(&mut self, id: u32) {
-        let mut sound_started = false;
         let mut learned = None;
         let mut tile_learned: Option<String> = None;
         // поля по отдельности: вкладка меняется, история читается
@@ -3280,7 +3267,6 @@ impl Browser {
                     let (mut audio, mut muted) = (BOOL(0), BOOL(0));
                     let _ = v8.IsDocumentPlayingAudio(&mut audio);
                     let _ = v8.IsMuted(&mut muted);
-                    sound_started = audio.as_bool() && !tab.audio;
                     tab.audio = audio.as_bool();
                     tab.muted = muted.as_bool();
                 }
@@ -3296,14 +3282,6 @@ impl Browser {
             }
         }
         self.panel_dirty = true;
-        if sound_started {
-            // звук идёт — подписать сессию в микшере «Vervalivo», а не «WebView2»; она бывает
-            // ещё не создана — тогда подпишет повтор через 2 с
-            self.name_audio();
-            unsafe {
-                let _ = SetTimer(Some(self.host), MIXER_TIMER, 2000, None);
-            }
-        }
         if let Some((url, icon)) = learned {
             self.learn_icon(&url, &icon);
         }
@@ -3414,38 +3392,9 @@ impl Browser {
         });
     }
 
-    /// Сессии звука наших процессов WebView2 — «Vervalivo» со своим значком в микшере.
-    /// Пока звук играет — раз в 2 с (`MIXER_TIMER`): новая сессия (наушники, другое
-    /// устройство) получает имя и громкость сразу, а не через полминуты.
-    fn name_audio(&mut self) {
-        let mut pid = 0u32;
-        if unsafe { self.chrome_view.BrowserProcessId(&mut pid) }.is_err() {
-            return;
-        }
-        let now = crate::mixer::name_sessions(pid, self.settings.mixer_volume);
-        if let Some(level) = now {
-            let changed = self
-                .settings
-                .mixer_volume
-                .is_none_or(|old| (old - level).abs() > 0.005);
-            if changed {
-                self.settings.mixer_volume = Some(level);
-                self.settings.save(&self.session_dir);
-            }
-        }
-    }
-
-    /// Звучит ли хоть одна вкладка в каком-нибудь окне.
-    fn audible(&mut self) -> bool {
-        let mut audible = false;
-        self.each_window(|b| {
-            audible |= b
-                .tabs
-                .iter()
-                .chain(b.stash.iter().flat_map(|s| s.tabs.iter()))
-                .any(|t| t.audio);
-        });
-        audible
+    /// Громкость Vervalivo в микшере на каждом устройстве, как человек ставил в прошлый раз.
+    pub fn mixer_volumes(&self) -> std::collections::BTreeMap<String, f32> {
+        self.settings.mixer_volumes.clone()
     }
 
     /// Раз в 30 секунд: долго невидимые вкладки без звука засыпают, сессия пишется на диск.
@@ -3453,14 +3402,7 @@ impl Browser {
         if std::mem::take(&mut self.session_dirty) {
             self.save_session();
         }
-        // звук играет — подписи в микшере на месте, опрос раз в 2 с идёт (перезапуск после
-        // того, как его остановили между звуками)
-        if self.audible() {
-            self.name_audio();
-            unsafe {
-                let _ = SetTimer(Some(self.host), MIXER_TIMER, 2000, None);
-            }
-        }
+        self.save_mixer_volumes();
         // загрузки, о конце которых WebView2 не сообщил (вкладку закрыли, усыпили)
         if self.downloads.refresh() {
             self.each_window(|b| b.panel_dirty = true);
@@ -6577,7 +6519,17 @@ impl Browser {
         }
     }
 
+    /// Громкость Vervalivo, которую человек поставил в микшере (у каждого устройства своя), — до
+    /// следующего запуска. Раз в 30 с и при выходе (`save_session`).
+    fn save_mixer_volumes(&mut self) {
+        if let Some(volumes) = crate::mixer::changed_volumes() {
+            self.settings.mixer_volumes = volumes;
+            self.settings.save(&self.session_dir);
+        }
+    }
+
     fn save_session(&mut self) {
+        self.save_mixer_volumes();
         let mut windows = Vec::new();
         self.each_window(|b| {
             if !b.private {

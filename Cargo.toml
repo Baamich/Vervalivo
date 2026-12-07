@@ -1,6 +1,6 @@
 [package]
 name = "vervalivo"
-version = "0.1.6"
+version = "0.1.7"
 edition = "2021"
 license = "MIT"
 # два exe: браузер и установщик (`src/bin/vervalivo-setup.rs`); `cargo run` — браузер
@@ -22,6 +22,9 @@ rusqlite = { version = "0.43", features = ["bundled"] }
 # тип ответа Windows Hello (IAsyncOperation): уже в сборке через windows, здесь — чтобы назвать
 # его по имени; MIT или Apache-2.0
 windows-future = "0.3"
+# свои объекты COM для событий звука Windows (`#[implement]`): уже в сборке через windows;
+# MIT или Apache-2.0
+windows-core = "0.62"
 
 [dependencies.windows]
 version = "0.62"

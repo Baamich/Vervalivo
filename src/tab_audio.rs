@@ -42,8 +42,17 @@ pub const SCRIPT: &str = r#"(() => {
     return btoa(text);
   };
   const run = async () => {
+    // картинку Chromium требует, хоть она и не нужна. Пока вкладка снимает себя, «во весь
+    // экран» страница получает размер картинки (так Chromium показывает полный экран внутри
+    // снимаемой вкладки): с 16×16 видео было квадратом посреди чёрного экрана. Картинка размером
+    // с экран — во весь экран как обычно
+    const dpr = window.devicePixelRatio || 1;
     stream = await navigator.mediaDevices.getDisplayMedia({
-      video: { frameRate: 1, width: 16, height: 16 },
+      video: {
+        frameRate: 1,
+        width: { max: Math.round(screen.width * dpr) },
+        height: { max: Math.round(screen.height * dpr) },
+      },
       audio: {
         echoCancellation: false,
         noiseSuppression: false,

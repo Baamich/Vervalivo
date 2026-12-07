@@ -60,7 +60,7 @@ Every release file has a `.sha256` and a `.sig` next to it. The `.sig` is an ECD
 To check a file yourself (Windows PowerShell, in the folder with the downloads):
 
 ```powershell
-$v = "0.1.5"; $f = "Vervalivo-Setup-$v.exe"; $kind = "vervalivo-setup"   # portable: "Vervalivo-$v.exe", "vervalivo-update"
+$v = "0.1.7"; $f = "Vervalivo-Setup-$v.exe"; $kind = "vervalivo-setup"   # portable: "Vervalivo-$v.exe", "vervalivo-update"
 $key = (Invoke-RestMethod "https://raw.githubusercontent.com/Baamich/Vervalivo/v$v/keys/release-p256.pub").Trim().Split("`n")[0]
 $bytes = { param($s) [byte[]](-split ($s.Trim() -replace '..', '0x$& ')) }
 $blob = [byte[]](0x45, 0x43, 0x53, 0x31, 0x20, 0, 0, 0) + (& $bytes $key)

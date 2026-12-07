@@ -78,7 +78,8 @@ pub fn wait_free(root: &Path) {
 /// подключатся к нему, умирающему: страницы виснут, панель остаётся тёмной, а его процессы
 /// без живого родителя Диспетчер задач показывает отдельно, как «Microsoft Edge WebView2».
 /// Ждём, пока он уйдёт (обычно 1–5 с), но не дольше 9 с: второй запуск ждёт наше окно 10 с.
-pub fn wait_webview(data_dir: &Path) {
+/// `true` — папку никто не держит.
+pub fn wait_webview(data_dir: &Path) -> bool {
     use std::os::windows::fs::OpenOptionsExt;
     let lock = data_dir.join("EBWebView").join("lockfile");
     let start = Instant::now();
@@ -93,9 +94,30 @@ pub fn wait_webview(data_dir: &Path) {
             Err(e) => matches!(e.raw_os_error(), Some(32 | 5)),
         };
         if !busy {
-            return;
+            return true;
         }
         std::thread::sleep(Duration::from_millis(100));
+    }
+    false
+}
+
+/// Ждать, пока процесс закроется, не дольше `limit`. `true` — его больше нет.
+pub fn wait_exit(pid: u32, limit: Duration) -> bool {
+    use windows::Win32::Foundation::WAIT_OBJECT_0;
+    use windows::Win32::System::Threading::{
+        OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE,
+    };
+    if pid == 0 {
+        return false;
+    }
+    unsafe {
+        // не открылся — процесса уже нет
+        let Ok(process) = OpenProcess(PROCESS_SYNCHRONIZE, false, pid) else {
+            return true;
+        };
+        let done = WaitForSingleObject(process, limit.as_millis() as u32) == WAIT_OBJECT_0;
+        let _ = CloseHandle(process);
+        done
     }
 }
 
@@ -136,8 +158,9 @@ fn command_line(pid: u32) -> Option<String> {
 
 /// Сторож падений WebView2 (`crashpad-handler`) переживает свой процесс браузера и висит до
 /// перезагрузки — по одному с каждого запуска, в Диспетчере задач отдельной строкой «Microsoft
-/// Edge WebView2». Завершаем только свои: папка профиля наша, а родителя уже нет.
-pub fn reap_crashpad(data_dir: &Path) {
+/// Edge WebView2». Завершаем только свои: папка профиля наша, а родителя уже нет (`all` — движок
+/// этой папки закрыт: все её сторожа).
+pub fn reap_crashpad(data_dir: &Path, all: bool) {
     use windows::Win32::System::Diagnostics::ToolHelp::{
         CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
         TH32CS_SNAPPROCESS,
@@ -171,7 +194,9 @@ pub fn reap_crashpad(data_dir: &Path) {
         let _ = CloseHandle(snap);
     }
     for (pid, parent, name) in &list {
-        if name != "msedgewebview2.exe" || list.iter().any(|(p, _, _)| p == parent) {
+        // `all`: движка на этой папке нет — его сторожа лишние, чей бы номер ни носил родитель
+        // (номер ушедшего процесса Windows отдаёт новым, и «родитель жив» обманывает)
+        if name != "msedgewebview2.exe" || (!all && list.iter().any(|(p, _, _)| p == parent)) {
             continue;
         }
         let Some(line) = command_line(*pid).map(|l| l.to_lowercase()) else {
@@ -259,7 +284,7 @@ mod tests {
     #[test]
     #[ignore]
     fn reaps_orphaned_crashpad() {
-        reap_crashpad(Path::new(&std::env::var("VERVALIVO_REAP").unwrap()));
+        reap_crashpad(Path::new(&std::env::var("VERVALIVO_REAP").unwrap()), false);
     }
 
     #[test]
@@ -270,7 +295,7 @@ mod tests {
         std::fs::create_dir_all(lock.parent().unwrap()).unwrap();
         // файла нет — ждать нечего
         let start = Instant::now();
-        wait_webview(&dir);
+        assert!(wait_webview(&dir));
         assert!(start.elapsed() < Duration::from_millis(100));
         // файл держат без общего доступа, как процесс браузера WebView2, и отпускают через 0,4 с
         let held = std::fs::OpenOptions::new()

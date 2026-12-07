@@ -1,5 +1,41 @@
 [
   {
+    "version": "0.1.7",
+    "date": "2026-12-07",
+    "items": [
+      {
+        "kind": "improved",
+        "ru": "Vervalivo в микшере громкости Windows сразу после запуска, со своим значком, — одной строкой: звук страниц пляшет в ней же.",
+        "en": "Vervalivo is in the Windows volume mixer right after start, with its own icon, as one entry: page sound shows in it too."
+      },
+      {
+        "kind": "fixed",
+        "ru": "Громкость Vervalivo в микшере своя у каждого устройства (динамики, наушники), как у Windows, и не сбрасывается после перезапуска.",
+        "en": "Vervalivo's mixer volume is kept per device (speakers, headphones), like Windows does, and survives a restart."
+      },
+      {
+        "kind": "fixed",
+        "ru": "Видео во весь экран, пока звук вкладки идёт в Efirra, — на весь экран, а не квадратом посреди чёрного.",
+        "en": "Full-screen video while the tab's sound goes to Efirra fills the screen instead of a square in the middle of black."
+      },
+      {
+        "kind": "fixed",
+        "ru": "После закрытия Vervalivo в Диспетчере задач не остаётся «Microsoft Edge WebView2», даже если движок закрывается долго.",
+        "en": "No Microsoft Edge WebView2 left in Task Manager after closing Vervalivo, even when the engine takes long to close."
+      },
+      {
+        "kind": "fixed",
+        "ru": "«Сохранить пароль?», закрытое крестиком, появляется снова, даже если сразу нажать «Войти» ещё раз.",
+        "en": "Save password?, closed with the cross, comes back even if you press Sign in again right away."
+      },
+      {
+        "kind": "improved",
+        "ru": "«Что нового»: «Добавлено», «Улучшено» и «Исправлено» — плашками своих цветов при любой теме.",
+        "en": "What's new: Added, Improved and Fixed are badges in their own colors with any theme."
+      }
+    ]
+  },
+  {
     "version": "0.1.6",
     "date": "2026-12-06",
     "items": [

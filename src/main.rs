@@ -95,8 +95,8 @@ fn run() -> Result<(), String> {
     }
     // мы единственный экземпляр, но WebView2 прошлого запуска может ещё закрываться
     let profile_dir = root.join("Profile");
-    single::wait_webview(&profile_dir);
-    single::reap_crashpad(&profile_dir);
+    let free = single::wait_webview(&profile_dir);
+    single::reap_crashpad(&profile_dir, free);
     let data_dir = root.join("Profile").to_string_lossy().into_owned();
     let restore = session::load(&root).unwrap_or_default();
     session::backup(&root, &restore);
@@ -120,6 +120,9 @@ fn run() -> Result<(), String> {
     let queue = Queue::new(host);
     QUEUE.with(|q| *q.borrow_mut() = Some(queue.clone()));
     let mut browser = Browser::new(window, host, queue, &data_dir, root, restore, targets)?;
+    let engine = browser.engine_pid();
+    // Vervalivo в микшере громкости с самого запуска, как у других браузеров
+    mixer::start(engine, browser.mixer_volumes());
     browser.set_profile(base, profile);
     APP.with(|a| *a.borrow_mut() = Some(browser));
     push(Event::Layout(window));
@@ -135,8 +138,11 @@ fn run() -> Result<(), String> {
             DispatchMessageW(&msg);
         }
     }
-    // движок уже закрылся (`quit_after_browser`): его сторож падений остался бы висеть
-    single::reap_crashpad(&profile_dir);
+    // движок закрывается дольше `quit_after_browser` (много вкладок и расширений) — дождаться:
+    // его сторож падений переживает его и остался бы висеть. Следующий запуск всё равно ждёт
+    // ухода движка (`wait_webview`)
+    let gone = single::wait_exit(engine, std::time::Duration::from_secs(8));
+    single::reap_crashpad(&profile_dir, gone);
     Ok(())
 }
 
@@ -477,11 +483,6 @@ extern "system" fn window_proc(window: HWND, msg: u32, wparam: WPARAM, lparam: L
                 let _ = KillTimer(Some(window), browser::CLIP_TIMER);
             }
             push(Event::ClearClipboard);
-            LRESULT(0)
-        }
-        WM_TIMER if wparam.0 == browser::MIXER_TIMER => {
-            // повторяется, пока звук играет: останавливает сам браузер
-            push(Event::NameAudio);
             LRESULT(0)
         }
         WM_TIMER if wparam.0 == browser::ADOPT_TIMER => {
