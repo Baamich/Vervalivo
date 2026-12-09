@@ -237,7 +237,7 @@
   .marks::before, .marks::after { content: ""; position: absolute; top: 0; width: 30px; height: 13px; pointer-events: none; }
   .marks::before { left: -30px; background: radial-gradient(30px 13px at 0 100%, transparent 97%, var(--sky-2) 100%); }
   .marks::after { right: -30px; background: radial-gradient(30px 13px at 100% 100%, transparent 97%, var(--sky-2) 100%); }
-  #menu, #tabmenu, #findbar, #ask, #pwask, #pwpick, #extask, #bmcard, #suggest, #zoomBubble { z-index: 20; }
+  #menu, #tabmenu, #findbar, #ask, #capask, #pwask, #pwpick, #extask, #bmcard, #suggest, #zoomBubble { z-index: 20; }
   body.private .marks { background: #1d1838; }
   body.private .marks::before { background: radial-gradient(30px 13px at 0 100%, transparent 97%, #1d1838 100%); }
   body.private .marks::after { background: radial-gradient(30px 13px at 100% 100%, transparent 97%, #1d1838 100%); }
@@ -321,7 +321,20 @@
   .askButtons { display: flex; justify-content: flex-end; gap: 8px; }
   #askNever { margin-right: auto; color: var(--dim); }
   .askButtons button { height: 30px; padding: 0 14px; border: 1px solid var(--line); border-radius: 8px; font: 13px "Segoe UI", sans-serif; }
-  #askAllow, #pwYes, #extYes, #bmDone { border-color: var(--dawn); color: var(--dawn); }
+  #askAllow, #pwYes, #extYes, #bmDone, #capYes { border-color: var(--dawn); color: var(--dawn); }
+  /* своё окно разрешения: звук вкладки для программы, показ экрана сайтом */
+  #capask {
+    position: absolute; width: 400px; padding: 14px 16px 12px;
+    background: var(--sky-2); border: 1px solid var(--line); border-radius: 10px;
+  }
+  #capask[hidden], #capask [hidden] { display: none; }
+  #capWho { font: 600 14px Bahnschrift, "Segoe UI", sans-serif; overflow-wrap: anywhere; }
+  #capApp { margin-top: 8px; overflow-wrap: anywhere; }
+  #capApp b { font-weight: 600; }
+  #capSite, #capWhat { color: var(--dim); margin-top: 6px; line-height: 1.4; overflow-wrap: anywhere; }
+  #capAlwaysRow { display: flex; gap: 8px; align-items: flex-start; margin-top: 10px; line-height: 1.4; cursor: pointer; }
+  #capAlwaysRow input { margin: 3px 0 0; accent-color: var(--dawn); }
+  #capask .askButtons { margin-top: 12px; }
   /* карточка закладки под звездой */
   #bmcard {
     position: absolute; width: 320px; padding: 14px 16px 12px; outline: none;
@@ -492,6 +505,14 @@
 </div>
 <div id="marks" class="marks" hidden></div>
 <div id="suggest" hidden></div>
+<div id="capask" hidden>
+  <div id="capWho"></div>
+  <div id="capApp"></div>
+  <div id="capSite"></div>
+  <div id="capWhat"></div>
+  <label id="capAlwaysRow"><input type="checkbox" id="capAlways"><span id="capAlwaysText"></span></label>
+  <div class="askButtons"><button id="capNo"></button><button id="capYes"></button></div>
+</div>
 <div id="ask" hidden>
   <div id="askWho"></div>
   <div id="askWhat"></div>
@@ -682,6 +703,15 @@
       askNever: "Запретить навсегда",
       askNeverHint: "Больше не спрашивать этот сайт. Вернуть — Настройки → Конфиденциальность",
       askClose: "Не сейчас",
+      capAudioTitle: "Звук вкладки для другой программы",
+      capAudioApp: "Это разрешение запрашивает приложение: {a}",
+      capAudioSite: "Сайт вкладки: {o}",
+      capAudioWhat: "Программа будет получать только звук этой вкладки — без картинки и без других вкладок.",
+      capAlways: "Разрешать всегда для этого сайта — и после закрытия вкладки",
+      capScreenTitle: "Сайт хочет показать экран или вкладку",
+      capScreenWhat: "{o} просит снимать экран, окно или вкладку. Разрешайте, только если показ начали вы сами.",
+      capAllow: "Разрешить",
+      capCancel: "Отмена",
       perm_mic: "микрофон",
       perm_camera: "камера",
       perm_location: "ваше местоположение",
@@ -855,6 +885,15 @@
       askNever: "Always block",
       askNeverHint: "Never ask on this site again. Undo in Settings → Privacy",
       askClose: "Not now",
+      capAudioTitle: "Tab sound for another program",
+      capAudioApp: "This permission is requested by the app: {a}",
+      capAudioSite: "Tab site: {o}",
+      capAudioWhat: "The program will get only this tab's sound, without the picture and without other tabs.",
+      capAlways: "Always allow for this site, even after the tab is closed",
+      capScreenTitle: "The site wants to share your screen or a tab",
+      capScreenWhat: "{o} asks to capture your screen, a window or a tab. Allow only if you started sharing yourself.",
+      capAllow: "Allow",
+      capCancel: "Cancel",
       perm_mic: "microphone",
       perm_camera: "camera",
       perm_location: "your location",
@@ -1700,6 +1739,7 @@
     $("private").title = t("privateTip");
     showSite();
     renderAsk();
+    renderCapAsk();
     renderPwOffer();
     renderExtAsk();
     showDownloads();
@@ -1714,7 +1754,7 @@
     if (!suggestEl.hidden) return;
     const top = document.querySelector(".bar").getBoundingClientRect().bottom;
     const base = marksEl.hidden ? top : marksEl.getBoundingClientRect().bottom;
-    const els = [menuEl, findEl, askEl, tabMenuEl, $("extmenu"), pwAskEl, pwPickEl, $("extask"), bmEl, $("zoomBubble")].filter((e) => !e.hidden);
+    const els = [menuEl, findEl, askEl, $("capask"), tabMenuEl, $("extmenu"), pwAskEl, pwPickEl, $("extask"), bmEl, $("zoomBubble")].filter((e) => !e.hidden);
     if (!els.length) { send({ cmd: "panelExtra", px: 0 }); return; }
     let bottom = 0;
     const rects = els.map((e) => {
@@ -1756,6 +1796,46 @@
   $("askDeny").onclick = () => send({ cmd: "permission", allow: false });
   $("askNever").onclick = () => send({ cmd: "permission", allow: false, forever: true });
   $("askClose").onclick = () => send({ cmd: "permission", dismiss: true });
+
+  // ---------- своё окно разрешения: звук вкладки для программы, показ экрана сайтом ----------
+  const capEl = $("capask");
+  let capKey = "";
+  function renderCapAsk() {
+    const a = state.capAsk;
+    const key = a ? [a.kind, a.origin, a.app || "", lang].join("|") : "";
+    if (key === capKey) return;
+    capKey = key;
+    if (!a) { if (!capEl.hidden) { capEl.hidden = true; overlays(); } return; }
+    let host = a.origin;
+    try { host = new URL(a.origin).host || a.origin; } catch {}
+    const audio = a.kind === "tabAudio";
+    $("capWho").textContent = t(audio ? "capAudioTitle" : "capScreenTitle");
+    const app = $("capApp");
+    app.hidden = !audio;
+    if (audio) {
+      // имя программы — жирным, текст вокруг из словаря
+      const [before, after] = t("capAudioApp").split("{a}");
+      app.replaceChildren(before, Object.assign(document.createElement("b"), { textContent: a.app }), after || "");
+    }
+    $("capSite").hidden = !audio;
+    $("capSite").textContent = t("capAudioSite").replace("{o}", host);
+    $("capWhat").textContent = audio ? t("capAudioWhat") : t("capScreenWhat").replace("{o}", host);
+    $("capAlwaysRow").hidden = !audio;
+    $("capAlways").checked = false;
+    $("capAlwaysText").textContent = t("capAlways");
+    $("capYes").textContent = t("capAllow");
+    $("capNo").textContent = t("capCancel");
+    capEl.hidden = false;
+    capEl.style.left = Math.max(8, address.getBoundingClientRect().left) + "px";
+    capEl.style.top = (document.querySelector(".bar").getBoundingClientRect().bottom + 4) + "px";
+    overlays();
+  }
+  const capAnswer = (allow) => {
+    const a = state.capAsk;
+    if (a) send({ cmd: "capAsk", kind: a.kind, allow, always: allow && $("capAlways").checked });
+  };
+  $("capYes").onclick = () => capAnswer(true);
+  $("capNo").onclick = () => capAnswer(false);
 
   // ---------- поиск по странице ----------
   const findEl = $("findbar");

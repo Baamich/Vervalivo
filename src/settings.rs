@@ -24,6 +24,50 @@ pub fn custom_ok(url: &str) -> bool {
     (url.starts_with("https://") || url.starts_with("http://")) && url.contains("%s")
 }
 
+/// Запомненный ответ на звук вкладки для другой программы (Efirra): сайт, программа, ответ.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AudioRule {
+    /// `https://www.twitch.tv` (`permissions::origin`).
+    pub origin: String,
+    /// Файл программы строчными (`efirra.exe`) и её имя для людей.
+    pub exe: String,
+    pub name: String,
+    /// `true` — «Разрешать всегда», `false` — «Отмена» (на `tabAudio` ответ 2).
+    pub allow: bool,
+}
+
+impl AudioRule {
+    fn from_value(v: &Value) -> Option<Self> {
+        let origin = v["origin"].as_str()?;
+        let (scheme, host) = origin.split_once("://")?;
+        let exe = v["app"].as_str()?;
+        let name = v["name"].as_str().unwrap_or(exe);
+        let ok = matches!(scheme, "http" | "https")
+            && !host.is_empty()
+            && host.len() < 256
+            && host
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '[' | ']' | ':'))
+            && exe.len() <= 64
+            && exe.ends_with(".exe")
+            && exe.chars().all(|c| {
+                c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '-' | '_')
+            })
+            && name.chars().count() <= 64
+            && !name.chars().any(char::is_control);
+        ok.then(|| Self {
+            origin: origin.to_string(),
+            exe: exe.to_string(),
+            name: name.to_string(),
+            allow: v["allow"].as_bool() == Some(true),
+        })
+    }
+
+    fn to_value(&self) -> Value {
+        json!({ "origin": self.origin, "app": self.exe, "name": self.name, "allow": self.allow })
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
     /// Ключ из `ENGINES`. Пусто — ещё не выбирали (покажем выбор), ищем в Google.
@@ -51,6 +95,8 @@ pub struct Settings {
     /// «Запретить навсегда» на весь сайт со всеми поддоменами: «вид сайт»,
     /// например «notifications iyuslot.com» (`permissions::site_of`).
     pub blocked: Vec<String>,
+    /// Звук вкладки для других программ: кому разрешили всегда и кому отказали.
+    pub tab_audio: Vec<AudioRule>,
     /// Часы новой вкладки по порядку: пусто — свой пояс (`timezone`), иначе имя IANA. До трёх.
     pub clocks: Vec<String>,
     /// Расширения на панели всегда (id WebView2) и недавно открытые, свежие первыми.
@@ -95,6 +141,7 @@ impl Default for Settings {
             timezone: String::new(),
             never_sleep: Vec::new(),
             blocked: Vec::new(),
+            tab_audio: Vec::new(),
             clocks: vec![String::new()],
             ext_pinned: Vec::new(),
             ext_recent: Vec::new(),
@@ -160,6 +207,7 @@ impl Settings {
             "timezone": self.timezone,
             "neverSleep": self.never_sleep,
             "blockedSites": self.blocked,
+            "tabAudio": self.tab_audio.iter().map(AudioRule::to_value).collect::<Vec<_>>(),
             "clocks": self.clocks,
             "extPinned": self.ext_pinned,
             "extRecent": self.ext_recent,
@@ -312,6 +360,13 @@ impl Settings {
                 .map(String::from)
                 .collect();
         }
+        if let Some(list) = v["tabAudio"].as_array() {
+            self.tab_audio = list
+                .iter()
+                .filter_map(AudioRule::from_value)
+                .take(500)
+                .collect();
+        }
         if let Some(list) = v["neverSleep"].as_array() {
             self.never_sleep = list
                 .iter()
@@ -346,7 +401,23 @@ impl Settings {
         {
             s.apply(&v);
         }
+        crate::efirra::set_rules(&s.tab_audio);
         s
+    }
+
+    /// Ответ на звук вкладки для сайта и программы: старый на ту же пару заменяется.
+    pub fn set_audio_rule(&mut self, rule: AudioRule) {
+        self.tab_audio
+            .retain(|r| !(r.origin == rule.origin && r.exe == rule.exe));
+        if self.tab_audio.len() < 500 {
+            self.tab_audio.push(rule);
+        }
+    }
+
+    /// Забыть ответ сайту (для всех программ).
+    pub fn forget_audio_rule(&mut self, origin: &str, exe: Option<&str>) {
+        self.tab_audio
+            .retain(|r| !(r.origin == origin && exe.is_none_or(|e| r.exe == e)));
     }
 
     pub fn save(&self, dir: &Path) {
@@ -358,12 +429,39 @@ impl Settings {
         if let Err(e) = result {
             eprintln!("[vervalivo] настройки не сохранились: {e}");
         }
+        crate::efirra::set_rules(&self.tab_audio);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tab_audio_rules() {
+        let mut s = Settings::default();
+        s.apply(&json!({ "tabAudio": [
+            { "origin": "https://www.twitch.tv", "app": "efirra.exe", "name": "Efirra", "allow": true },
+            { "origin": "javascript:alert(1)", "app": "efirra.exe", "allow": true },
+            { "origin": "https://a.b", "app": "..\\x.dll", "allow": true },
+            { "origin": "https://a.b", "app": "efirra.exe", "name": "E\u{7}", "allow": true },
+        ]}));
+        assert_eq!(s.tab_audio.len(), 1);
+        assert!(s.tab_audio[0].allow);
+        let mut back = Settings::default();
+        back.apply(&s.to_value());
+        assert_eq!(back.tab_audio, s.tab_audio);
+        s.set_audio_rule(AudioRule {
+            origin: "https://www.twitch.tv".into(),
+            exe: "efirra.exe".into(),
+            name: "Efirra".into(),
+            allow: false,
+        });
+        assert_eq!(s.tab_audio.len(), 1);
+        assert!(!s.tab_audio[0].allow);
+        s.forget_audio_rule("https://www.twitch.tv", None);
+        assert!(s.tab_audio.is_empty());
+    }
 
     #[test]
     fn fps60_is_on_by_default_and_saved() {
@@ -376,13 +474,17 @@ mod tests {
         assert_eq!(s.to_value()["smartScreen"], false);
         s.apply(&json!({ "siteChrome": false }));
         assert!(!s.site_chrome);
-        assert_eq!(
-            crate::browser::browser_arguments(&s),
-            "--enable-features=ThrottleMainFrameTo60Hz"
-        );
+        // флаг захвата своей вкладки — всегда последним (если движок знает `ScreenCaptureStarting`)
+        let args = |s: &Settings| {
+            let a = crate::browser::browser_arguments(s);
+            a.trim_end_matches(crate::browser::CAPTURE_FLAG)
+                .trim_end()
+                .to_string()
+        };
+        assert_eq!(args(&s), "--enable-features=ThrottleMainFrameTo60Hz");
         s.apply(&json!({ "fps60": false }));
         assert!(!s.fps60);
-        assert_eq!(crate::browser::browser_arguments(&s), "");
+        assert_eq!(args(&s), "");
         // чужое значение не меняет настройку
         s.apply(&json!({ "fps60": "yes" }));
         assert!(!s.fps60);

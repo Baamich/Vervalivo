@@ -610,15 +610,13 @@ extern "system" fn window_proc(window: HWND, msg: u32, wparam: WPARAM, lparam: L
                 let data = unsafe {
                     std::slice::from_raw_parts(cds.lpData as *const u16, cds.cbData as usize / 2)
                 };
-                let (ok, ask) = efirra::handle(&String::from_utf16_lossy(data));
+                let (answer, ask) = efirra::handle(&String::from_utf16_lossy(data));
                 match ask {
                     Some(efirra::Ask::Open(open)) => push(Event::EfirraOpen(open)),
-                    Some(efirra::Ask::TabAudio { tab, pipe }) => {
-                        push(Event::EfirraAudio(tab, pipe))
-                    }
+                    Some(efirra::Ask::TabAudio(audio)) => push(Event::EfirraAudio(audio)),
                     None => {}
                 }
-                return LRESULT(ok as isize);
+                return LRESULT(answer);
             }
             if cds.dwData != single::MAGIC {
                 return LRESULT(0);

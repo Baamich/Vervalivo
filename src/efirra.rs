@@ -4,15 +4,14 @@
 //! - `{"cmd":"open","url":"…","neverSleep":false,"background":false}` — открыть вкладку;
 //!   она не засыпает никогда, `neverSleep` — ещё и сайт в «не усыплять»;
 //! - `{"cmd":"tabs"}` — список вкладок в `efirra-tabs.json` папки данных, файл готов до ответа;
-//! - `{"cmd":"tabAudio","tab":…,"url":"…","pipe":"…"}` — слать звук вкладки в канал Efirra
-//!   (`tab_audio`); ответ 1 — вкладка есть и подключимся, 0 — нет или человек недавно отказал.
+//! - `{"cmd":"tabAudio","tab":…,"url":"…","pipe":"…","ask":false}` — слать звук вкладки в канал
+//!   Efirra (`tab_audio`); ответ 1 — вкладка есть, канал держит Efirra, подключились; 0 — нет;
+//!   2 — человек отказал этому сайту, окно не покажем, пока Efirra не пришлёт `ask: true`.
 //!
 //! Подробно для Efirra — `docs/EFIRRA.md`.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
@@ -20,53 +19,74 @@ use serde_json::{json, Value};
 pub const MAGIC: usize = 0x565A_4F32;
 const KEY: &str = r"Software\Vervalivo";
 
-/// Человек нажал «Отмена» в окне захвата: столько не спрашиваем снова, хоть Efirra и просит.
-const DECLINED_FOR: Duration = Duration::from_secs(120);
+/// Ответы на команду: принято, нет, нет доступа (человек отказал сайту).
+pub const NO: isize = 0;
+pub const YES: isize = 1;
+pub const DENIED: isize = 2;
 
 thread_local! {
     /// Готовый список вкладок (обновляется с панелью) и папка, куда его писать.
     static TABS: RefCell<String> = RefCell::new("[]".into());
     static ROOT: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
-    /// Вкладки, звук которых человек не дал снять, и когда.
-    static DECLINED: RefCell<HashMap<u32, Instant>> = RefCell::new(HashMap::new());
+    /// Запомненные ответы на звук вкладки (копия из настроек: окно отвечает Efirra сразу,
+    /// не трогая браузер).
+    static RULES: RefCell<Vec<crate::settings::AudioRule>> = const { RefCell::new(Vec::new()) };
 }
 
 /// Что Efirra попросила.
-#[derive(Debug, PartialEq)]
+#[derive(Debug)]
 pub enum Ask {
     Open(Open),
-    /// Слать звук вкладки в канал Efirra.
-    TabAudio {
-        tab: u32,
-        pipe: String,
-    },
+    /// Слать звук вкладки в канал Efirra: канал уже открыт и проверен.
+    TabAudio(TabAudio),
 }
 
-/// Человек отказал в захвате вкладки: Efirra будет спрашивать снова, но окно не всплывёт раньше срока.
-pub fn decline(tab: u32) {
-    DECLINED.with(|d| {
-        let mut d = d.borrow_mut();
-        d.retain(|_, at| at.elapsed() < DECLINED_FOR);
-        d.insert(tab, Instant::now());
-    });
+#[derive(Debug)]
+pub struct TabAudio {
+    pub tab: u32,
+    pub pipe: std::fs::File,
+    pub app: crate::tab_audio::App,
+    /// Человек нажал в Efirra «Дать доступ снова»: спросить, даже если отказывал.
+    pub ask: bool,
 }
 
-fn declined(tab: u32) -> bool {
-    DECLINED.with(|d| {
-        d.borrow()
-            .get(&tab)
-            .is_some_and(|at| at.elapsed() < DECLINED_FOR)
+/// Запомненные ответы изменились (настройки загрузили или сохранили).
+pub fn set_rules(rules: &[crate::settings::AudioRule]) {
+    RULES.with(|r| *r.borrow_mut() = rules.to_vec());
+}
+
+/// Человек отказал сайту в звуке вкладки для программы.
+fn denied(origin: &str, exe: &str) -> bool {
+    RULES.with(|r| {
+        r.borrow()
+            .iter()
+            .any(|a| !a.allow && a.origin == origin && a.exe == exe)
     })
 }
 
-/// Вкладка по номеру, нет — первая с тем же адресом: номера меняются после перезапуска.
-fn find_tab(tab: u64, url: &str) -> Option<u32> {
+/// Вкладка по номеру, нет — первая с тем же адресом, нет — с того же сайта: номера меняются
+/// после перезапуска, а вкладку могли закрыть и открыть заново. Номер и адрес.
+fn find_tab(tab: u64, url: &str) -> Option<(u32, String)> {
     let list: Vec<Value> = TABS.with(|t| serde_json::from_str(&t.borrow())).ok()?;
-    let id = |v: &Value| v["id"].as_u64().and_then(|n| u32::try_from(n).ok());
-    list.iter()
+    let site = crate::permissions::origin(url);
+    let found = list
+        .iter()
         .find(|v| v["id"].as_u64() == Some(tab))
         .or_else(|| list.iter().find(|v| v["url"].as_str() == Some(url)))
-        .and_then(id)
+        .or_else(|| {
+            list.iter().find(|v| {
+                v["url"]
+                    .as_str()
+                    .is_some_and(|u| web(u) && crate::permissions::origin(u) == site)
+            })
+        })?;
+    let id = found["id"].as_u64().and_then(|n| u32::try_from(n).ok())?;
+    Some((id, found["url"].as_str().unwrap_or_default().to_string()))
+}
+
+fn web(url: &str) -> bool {
+    let lower = url.get(..8).unwrap_or(url).to_ascii_lowercase();
+    lower.starts_with("https://") || lower.starts_with("http://")
 }
 
 /// Что Efirra попросила открыть.
@@ -85,15 +105,15 @@ pub fn cache_tabs(list: Value) {
     TABS.with(|t| *t.borrow_mut() = list.to_string());
 }
 
-/// Команда из WM_COPYDATA. `Some(ask)` — что сделать; `true` — команда наша и принята.
-pub fn handle(text: &str) -> (bool, Option<Ask>) {
+/// Команда из WM_COPYDATA: ответ (`YES`, `NO`, `DENIED`) и что сделать.
+pub fn handle(text: &str) -> (isize, Option<Ask>) {
     let Ok(v) = serde_json::from_str::<Value>(text) else {
-        return (false, None);
+        return (NO, None);
     };
     match v["cmd"].as_str() {
         Some("tabs") => {
             let Some(root) = ROOT.with(|r| r.borrow().clone()) else {
-                return (false, None);
+                return (NO, None);
             };
             let file = root.join("efirra-tabs.json");
             let temp = file.with_extension("json.tmp");
@@ -101,7 +121,7 @@ pub fn handle(text: &str) -> (bool, Option<Ask>) {
                 .with(|t| std::fs::write(&temp, t.borrow().as_bytes()))
                 .and_then(|_| std::fs::rename(&temp, &file))
                 .is_ok();
-            (ok, None)
+            (ok as isize, None)
         }
         Some("open") => {
             let url = v["url"].as_str().unwrap_or_default().trim();
@@ -109,10 +129,10 @@ pub fn handle(text: &str) -> (bool, Option<Ask>) {
             // только сайты: свои страницы и прочие схемы Efirra открывать незачем
             if !(lower.starts_with("https://") || lower.starts_with("http://")) || url.len() > 8192
             {
-                return (false, None);
+                return (NO, None);
             }
             (
-                true,
+                YES,
                 Some(Ask::Open(Open {
                     url: url.to_string(),
                     never_sleep: v["neverSleep"].as_bool().unwrap_or(false),
@@ -123,21 +143,38 @@ pub fn handle(text: &str) -> (bool, Option<Ask>) {
         Some("tabAudio") => {
             let pipe = v["pipe"].as_str().unwrap_or_default();
             let url = v["url"].as_str().unwrap_or_default();
+            let ask = v["ask"].as_bool().unwrap_or(false);
             if !crate::tab_audio::pipe_ok(pipe) || url.len() > 8192 {
-                return (false, None);
+                return (NO, None);
             }
-            match find_tab(v["tab"].as_u64().unwrap_or(u64::MAX), url) {
-                Some(tab) if !declined(tab) => (
-                    true,
-                    Some(Ask::TabAudio {
+            let Some((tab, tab_url)) = find_tab(v["tab"].as_u64().unwrap_or(u64::MAX), url) else {
+                return (NO, None);
+            };
+            if !web(&tab_url) {
+                return (NO, None);
+            }
+            // отказ — до канала: подключение заняло бы единственный экземпляр канала Efirra
+            let origin = crate::permissions::origin(&tab_url);
+            if !ask && denied(&origin, crate::tab_audio::APP_EXE) {
+                return (DENIED, None);
+            }
+            match crate::tab_audio::open(pipe) {
+                Ok((pipe, app)) => (
+                    YES,
+                    Some(Ask::TabAudio(TabAudio {
                         tab,
-                        pipe: pipe.to_string(),
-                    }),
+                        pipe,
+                        app,
+                        ask,
+                    })),
                 ),
-                _ => (false, None),
+                Err(e) => {
+                    eprintln!("[vervalivo] звук вкладки для Efirra: {e}");
+                    (NO, None)
+                }
             }
         }
-        _ => (false, None),
+        _ => (NO, None),
     }
 }
 
@@ -156,7 +193,8 @@ pub fn register(root: &Path, class: &str, args: &str) {
         // параметры окружения WebView2, кроме расширений и схемы `vervalivo`: см. docs/EFIRRA.md
         ("BrowserArguments", args.to_string()),
         // что умеем сверх `open` и `tabs`: Efirra показывает «Вкладка Vervalivo…» в микшере
-        ("Features", "tabAudio".to_string()),
+        // `tabAudioGrant` (0.1.9): ответ 2 «нет доступа», поле `ask`, своё окно разрешения
+        ("Features", "tabAudio,tabAudioGrant".to_string()),
     ];
     for (name, value) in values {
         if let Err(e) = unsafe { crate::default::write(KEY, name, &value) } {
@@ -179,57 +217,77 @@ mod tests {
     fn commands() {
         let (ok, open) =
             handle(r#"{"cmd":"open","url":"https://www.twitch.tv/x","neverSleep":true}"#);
-        assert!(ok);
+        assert_eq!(ok, YES);
+        let Some(Ask::Open(open)) = open else {
+            panic!("не открыть")
+        };
         assert_eq!(
             open,
-            Some(Ask::Open(Open {
+            Open {
                 url: "https://www.twitch.tv/x".into(),
                 never_sleep: true,
                 background: false
-            }))
+            }
         );
-        assert_eq!(
-            handle(r#"{"cmd":"open","url":"vervalivo://passwords"}"#),
-            (false, None)
-        );
-        assert_eq!(
-            handle(r#"{"cmd":"open","url":"javascript:alert(1)"}"#),
-            (false, None)
-        );
-        assert_eq!(handle("not json"), (false, None));
+        let no = |text: &str| {
+            let (answer, ask) = handle(text);
+            answer == NO && ask.is_none()
+        };
+        assert!(no(r#"{"cmd":"open","url":"vervalivo://passwords"}"#));
+        assert!(no(r#"{"cmd":"open","url":"javascript:alert(1)"}"#));
+        assert!(no("not json"));
 
         let dir = std::env::temp_dir().join(format!("vervalivo-efirra-{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
         set_root(&dir);
-        cache_tabs(json!([tab_value(3, "https://a.b/", "A", 1, true, false)]));
-        assert_eq!(handle(r#"{"cmd":"tabs"}"#), (true, None));
+        cache_tabs(json!([
+            tab_value(3, "https://a.b/x", "A", 1, true, false),
+            tab_value(4, "vervalivo://newtab", "N", 1, false, false),
+        ]));
+        assert_eq!(handle(r#"{"cmd":"tabs"}"#).0, YES);
         let text = std::fs::read_to_string(dir.join("efirra-tabs.json")).unwrap();
-        assert!(text.contains("https://a.b/"));
+        assert!(text.contains("https://a.b/x"));
         let _ = std::fs::remove_dir_all(&dir);
 
-        // звук вкладки: по номеру, иначе по адресу; чужой канал и отказ — нет
-        let pipe = r"\\.\pipe\efirra-tab-audio-1-0-ab";
-        let ask = |tab: u64, url: &str| {
-            handle(&json!({ "cmd": "tabAudio", "tab": tab, "url": url, "pipe": pipe }).to_string())
-        };
-        let want = (
-            true,
-            Some(Ask::TabAudio {
-                tab: 3,
-                pipe: pipe.to_string(),
-            }),
-        );
-        assert_eq!(ask(3, "https://other/"), want);
-        assert_eq!(ask(99, "https://a.b/"), want);
-        assert_eq!(ask(99, "https://other/"), (false, None));
+        // звук вкладки: по номеру, иначе по адресу, иначе по сайту
         assert_eq!(
-            handle(
-                &json!({ "cmd": "tabAudio", "tab": 3, "url": "", "pipe": r"\\.\pipe\x" })
-                    .to_string()
-            ),
-            (false, None)
+            find_tab(3, "https://other/"),
+            Some((3, "https://a.b/x".into()))
         );
-        decline(3);
-        assert_eq!(ask(3, "https://a.b/"), (false, None));
+        assert_eq!(
+            find_tab(99, "https://a.b/x"),
+            Some((3, "https://a.b/x".into()))
+        );
+        assert_eq!(
+            find_tab(99, "https://a.b/y"),
+            Some((3, "https://a.b/x".into()))
+        );
+        assert_eq!(find_tab(99, "https://other/"), None);
+        let ask = |tab: u64, url: &str, again: bool| {
+            let pipe = r"\\.\pipe\efirra-tab-audio-1-0-ab";
+            handle(
+                &json!({ "cmd": "tabAudio", "tab": tab, "url": url, "pipe": pipe, "ask": again })
+                    .to_string(),
+            )
+            .0
+        };
+        // нет вкладки, своя страница, чужой канал — нет
+        assert_eq!(ask(99, "https://other/", false), NO);
+        assert_eq!(ask(4, "vervalivo://newtab", false), NO);
+        assert!(no(
+            &json!({ "cmd": "tabAudio", "tab": 3, "url": "", "pipe": r"\\.\pipe\x" }).to_string()
+        ));
+        // канала такого нет — нет
+        assert_eq!(ask(3, "https://a.b/x", false), NO);
+        // отказ сайту: 2 без канала; «Дать доступ снова» — дальше к каналу (его нет — 0)
+        set_rules(&[crate::settings::AudioRule {
+            origin: "https://a.b".into(),
+            exe: "efirra.exe".into(),
+            name: "Efirra".into(),
+            allow: false,
+        }]);
+        assert_eq!(ask(3, "https://a.b/x", false), DENIED);
+        assert_eq!(ask(3, "https://a.b/x", true), NO);
+        set_rules(&[]);
     }
 }

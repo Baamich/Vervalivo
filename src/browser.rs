@@ -24,10 +24,10 @@ use webview2_com::{
     IsDocumentPlayingAudioChangedEventHandler, IsMutedChangedEventHandler,
     NavigationCompletedEventHandler, NavigationStartingEventHandler,
     NewWindowRequestedEventHandler, PermissionRequestedEventHandler, ProcessFailedEventHandler,
-    ServerCertificateErrorDetectedEventHandler, ShowSaveAsUICompletedHandler,
-    SourceChangedEventHandler, TrySuspendCompletedHandler, WebMessageReceivedEventHandler,
-    WebResourceRequestedEventHandler, WindowCloseRequestedEventHandler,
-    ZoomFactorChangedEventHandler,
+    ScreenCaptureStartingEventHandler, ServerCertificateErrorDetectedEventHandler,
+    ShowSaveAsUICompletedHandler, SourceChangedEventHandler, TrySuspendCompletedHandler,
+    WebMessageReceivedEventHandler, WebResourceRequestedEventHandler,
+    WindowCloseRequestedEventHandler, ZoomFactorChangedEventHandler,
 };
 use windows::core::{Interface, Result as WinResult, BOOL, HSTRING, PCWSTR, PWSTR};
 use windows::Win32::Foundation::POINT;
@@ -298,8 +298,10 @@ pub enum Event {
     CoverCheck,
     /// Efirra просит открыть адрес: вкладка не засыпает никогда.
     EfirraOpen(crate::efirra::Open),
-    /// Efirra просит звук вкладки в свой канал (`tab_audio`): вкладка, имя канала.
-    EfirraAudio(u32, String),
+    /// Efirra просит звук вкладки в свой канал (`tab_audio`): канал уже открыт и проверен.
+    EfirraAudio(crate::efirra::TabAudio),
+    /// Страница вкладки просит снимать экран или вкладку (`getDisplayMedia`).
+    Capture(crate::permissions::Capture),
     /// Скрипт звука вкладки прислал блок или весть: вкладка, сообщение, контекст его мира.
     TabAudio(u32, String, i64),
     Update(UpdateFound),
@@ -403,16 +405,33 @@ struct Tab {
     pw_context: Option<i64>,
     /// Звук вкладки идёт в Efirra: вкладка не засыпает, пока он идёт.
     efirra_audio: Option<AudioLink>,
+    /// Звук этой вкладки разрешили отдавать (без «всегда»): сайт и программа. До закрытия вкладки.
+    audio_ok: Option<(String, String)>,
 }
 
 /// Звук вкладки для Efirra (`tab_audio`).
 struct AudioLink {
     writer: crate::tab_audio::Writer,
+    /// Кто держит канал.
+    app: crate::tab_audio::App,
+    /// Сайт, для которого спросили или разрешили.
+    origin: String,
+    /// Человек разрешил этому сайту (или разрешение запомнено): звук можно слать.
+    granted: bool,
+    /// Заголовок уже в канале (один раз на канал).
+    header: bool,
+    /// Ждёт ответа в своём окне разрешения.
+    asking: bool,
     /// Захват в этом документе уже идёт или его спросили: второй раз не спрашиваем.
     running: bool,
+    /// Скрипт звука только что запущен: его `ScreenCaptureStarting` пропускаем без окна.
+    own_capture: Option<Instant>,
     /// Мир скрипта звука: туда — остановка.
     context: Option<i64>,
 }
+
+/// Сколько ждём `ScreenCaptureStarting` своего скрипта звука после запуска.
+const OWN_CAPTURE_WINDOW: Duration = Duration::from_secs(15);
 
 /// Группа вкладок: вкладки группы стоят подряд, группу можно свернуть.
 struct Group {
@@ -473,6 +492,8 @@ pub struct Browser {
     menu_words: Rc<RefCell<crate::menu::Words>>,
     /// Вопросы сайтов о разрешениях, на которые ещё не ответили.
     asks: Vec<crate::permissions::Ask>,
+    /// Сайты, которые хотят снимать экран или вкладку: ждут своего окна.
+    captures: Vec<crate::permissions::Capture>,
     /// Невидимое окно приложения: очередь, таймеры, ответы потоков. Живёт, пока живёт программа.
     host: HWND,
     /// Остальные окна. Окно, с которым сейчас работаем, лежит прямо в полях (`window`, `tabs`…).
@@ -828,6 +849,7 @@ impl Browser {
             popup_closed: None,
             menu_words: Rc::default(),
             asks: Vec::new(),
+            captures: Vec::new(),
             host,
             parked: Vec::new(),
             covered: Vec::new(),
@@ -1029,7 +1051,6 @@ impl Browser {
             | Event::StoreInstall(id)
             | Event::PwHint(id)
             | Event::PwWorld(id, _)
-            | Event::EfirraAudio(id, _)
             | Event::TabAudio(id, _, _)
             | Event::CertProceed(id, _)
             | Event::PageText(id, _)
@@ -1037,6 +1058,8 @@ impl Browser {
             | Event::Zoom(id) => self.window_of_tab(*id),
             Event::NewWindow { opener, .. } => self.window_of_tab(*opener),
             Event::Permission(ask) => self.window_of_tab(ask.tab),
+            Event::Capture(ask) => self.window_of_tab(ask.tab),
+            Event::EfirraAudio(audio) => self.window_of_tab(audio.tab),
             Event::Panel(window, _)
             | Event::Layout(window)
             | Event::Activated(window)
@@ -1364,13 +1387,17 @@ impl Browser {
         }
     }
 
-    /// Скрипт паролей на странице: человек вошёл (`seen`), встал в поле входа (`focus`),
-    /// ушёл из него (`blur`). Сайт — по адресу страницы от WebView2, не со слов страницы.
-    /// Efirra просит звук вкладки в свой канал. Канал уже был — только новый канал (Efirra
-    /// переподключилась), захват идёт дальше. Новый — вкладка выходит вперёд: окно WebView2
-    /// «Разрешить … просматривать эту вкладку?» человек должен увидеть.
-    fn efirra_audio(&mut self, id: u32, pipe: &str) {
-        let writer = match crate::tab_audio::Writer::connect(pipe) {
+    /// Efirra просит звук вкладки в свой канал (канал открыт, держит его `efirra.exe`). Канал уже
+    /// был — только новый канал (Efirra переподключилась), захват идёт дальше. Новый — решаем:
+    /// разрешено — молча, отказано — закрыть канал, иначе — своё окно разрешения.
+    fn efirra_audio(&mut self, audio: crate::efirra::TabAudio) {
+        let crate::efirra::TabAudio {
+            tab: id,
+            pipe,
+            app,
+            ask,
+        } = audio;
+        let writer = match crate::tab_audio::Writer::new(pipe) {
             Ok(w) => w,
             Err(e) => {
                 eprintln!("[vervalivo] звук вкладки для Efirra: {e}");
@@ -1379,35 +1406,215 @@ impl Browser {
         };
         let Some(tab) = self.tab_mut(id) else { return };
         if let Some(link) = &mut tab.efirra_audio {
+            if link.header && !writer.header() {
+                return;
+            }
             link.writer = writer;
+            link.app = app;
+            if ask && !link.granted && !link.asking {
+                self.tab_audio_decide(id, true);
+            }
             return;
         }
         tab.efirra_audio = Some(AudioLink {
             writer,
+            app,
+            origin: String::new(),
+            granted: false,
+            header: false,
+            asking: false,
             running: false,
+            own_capture: None,
             context: None,
         });
-        self.activate(id);
-        unsafe {
-            if IsIconic(self.window).as_bool() {
-                let _ = ShowWindow(self.window, SW_RESTORE);
+        self.tab_audio_decide(id, ask);
+    }
+
+    /// Можно ли отдавать звук вкладки с её нынешнего сайта: запомненное разрешение или разрешение
+    /// этой вкладке — молча; запомненный отказ — конец связи (если не просили спросить снова);
+    /// иначе — своё окно, и только ради него вкладка выходит вперёд.
+    fn tab_audio_decide(&mut self, id: u32, ask: bool) {
+        let Some(tab) = self.tab(id) else { return };
+        let Some(link) = &tab.efirra_audio else {
+            return;
+        };
+        let origin = crate::permissions::origin(&tab.url);
+        if !(origin.starts_with("https://") || origin.starts_with("http://")) {
+            // своя страница или пусто: решим, когда загрузится сайт
+            return;
+        }
+        let pair = (origin.clone(), link.app.exe.clone());
+        let rule = self
+            .settings
+            .tab_audio
+            .iter()
+            .find(|r| r.origin == pair.0 && r.exe == pair.1)
+            .map(|r| r.allow);
+        let session = tab.audio_ok.as_ref() == Some(&pair);
+        if link.granted && link.origin == origin {
+            self.start_tab_audio(id);
+            return;
+        }
+        if link.asking && link.origin == origin && !ask {
+            // окно уже ждёт ответа
+            return;
+        }
+        let Some(link) = self.tab_mut(id).and_then(|t| t.efirra_audio.as_mut()) else {
+            return;
+        };
+        link.origin = origin;
+        link.granted = false;
+        link.running = false;
+        if rule == Some(true) || (session && rule.is_none()) {
+            self.grant_tab_audio(id);
+        } else if rule == Some(false) && !ask {
+            eprintln!("[vervalivo] звук вкладки для Efirra: сайту отказано");
+            self.stop_tab_audio(id);
+        } else {
+            link.asking = true;
+            self.activate(id);
+            unsafe {
+                if IsIconic(self.window).as_bool() {
+                    let _ = ShowWindow(self.window, SW_RESTORE);
+                }
+                let _ = SetForegroundWindow(self.window);
             }
-            let _ = SetForegroundWindow(self.window);
+            self.panel_dirty = true;
+        }
+    }
+
+    /// Разрешено: заголовок в канал (один раз), спящая или выгруженная вкладка просыпается без
+    /// показа, захват — в открытом документе.
+    fn grant_tab_audio(&mut self, id: u32) {
+        let Some(tab) = self.tab_mut(id) else { return };
+        let Some(link) = &mut tab.efirra_audio else {
+            return;
+        };
+        link.granted = true;
+        link.asking = false;
+        if !link.header {
+            link.header = true;
+            if !link.writer.header() {
+                self.stop_tab_audio(id);
+                return;
+            }
+        }
+        if tab.asleep {
+            tab.asleep = false;
+            if let Some(page) = &tab.page {
+                unsafe {
+                    if let Ok(v3) = page.view.cast::<ICoreWebView2_3>() {
+                        let _ = v3.Resume();
+                    }
+                }
+            }
+        }
+        if tab.page.is_none() {
+            tab.dozing = false;
+            // документ откроется — захват начнёт `Loaded`
+            self.create_page(id);
+            return;
         }
         self.start_tab_audio(id);
+    }
+
+    /// Ответ в своём окне разрешения звука вкладки. «Разрешить» — вкладке до её закрытия, с галочкой —
+    /// сайту навсегда; «Отмена» — отказ сайту запоминается (Efirra получает 2, пока не попросит снова).
+    fn answer_tab_audio(&mut self, allow: bool, always: bool) {
+        let id = self.active;
+        let Some(tab) = self.tab_mut(id) else { return };
+        let Some(link) = tab.efirra_audio.as_mut().filter(|l| l.asking) else {
+            return;
+        };
+        link.asking = false;
+        let rule = crate::settings::AudioRule {
+            origin: link.origin.clone(),
+            exe: link.app.exe.clone(),
+            name: link.app.name.clone(),
+            allow,
+        };
+        if allow {
+            tab.audio_ok = Some((rule.origin.clone(), rule.exe.clone()));
+            if always {
+                self.settings.set_audio_rule(rule);
+            } else {
+                self.settings
+                    .forget_audio_rule(&rule.origin, Some(&rule.exe));
+            }
+        } else {
+            tab.audio_ok = None;
+            self.settings.set_audio_rule(rule);
+        }
+        self.settings.save(&self.session_dir);
+        self.panel_dirty = true;
+        if allow {
+            self.tab_audio_decide(id, false);
+        } else {
+            self.stop_tab_audio(id);
+        }
+    }
+
+    /// Сайт хочет снимать экран или вкладку. Свой скрипт звука (только что запущен в своём мире
+    /// разрешённой вкладки, тот же сайт) — без окна: «эту вкладку» флаг выдаёт сразу. Остальные —
+    /// своё окно: флаг выдал бы сайту его вкладку молча.
+    fn capture_starting(&mut self, ask: crate::permissions::Capture) {
+        let Some(tab) = self.tab_mut(ask.tab) else {
+            ask.answer(false);
+            return;
+        };
+        let own = tab.efirra_audio.as_mut().is_some_and(|l| {
+            l.granted
+                && l.origin == ask.origin
+                && l.own_capture
+                    .take()
+                    .is_some_and(|at| at.elapsed() < OWN_CAPTURE_WINDOW)
+        });
+        if own {
+            ask.answer(true);
+            return;
+        }
+        if self.captures.len() >= 16 {
+            ask.answer(false);
+            return;
+        }
+        self.captures.push(ask);
+        self.panel_dirty = true;
+    }
+
+    /// Ответ в окне «Сайт хочет показать экран или вкладку»: на все такие вопросы сайта в открытой вкладке.
+    fn answer_capture(&mut self, allow: bool) {
+        let tab = self.active;
+        let Some(origin) = self
+            .captures
+            .iter()
+            .find(|c| c.tab == tab)
+            .map(|c| c.origin.clone())
+        else {
+            return;
+        };
+        let (now, keep): (Vec<_>, Vec<_>) = std::mem::take(&mut self.captures)
+            .into_iter()
+            .partition(|c| c.tab == tab && c.origin == origin);
+        self.captures = keep;
+        for c in now {
+            c.answer(allow);
+        }
+        self.panel_dirty = true;
     }
 
     /// Запускает захват звука в открытом документе вкладки: свой изолированный мир, канал к браузеру
     /// только в нём, скрипт — туда же. Документа нет или захват уже идёт — ничего.
     fn start_tab_audio(&mut self, id: u32) {
         let Some(tab) = self.tab_mut(id) else { return };
+        let origin = crate::permissions::origin(&tab.url);
         let (Some(page), Some(link)) = (&tab.page, &mut tab.efirra_audio) else {
             return;
         };
-        if link.running {
+        if link.running || !link.granted || link.origin != origin {
             return;
         }
         link.running = true;
+        link.own_capture = Some(Instant::now());
         let view = page.view.clone();
         // канал из мира приходит событием `Runtime.bindingCalled` — оно живёт с `Runtime.enable`
         page.pw_runtime.set(true);
@@ -1474,8 +1681,8 @@ impl Browser {
         );
     }
 
-    /// Что прислал скрипт звука: блок — в канал Efirra; отказ или «Прекратить показ» — конец связи,
-    /// и пару минут Efirra не всплывёт с тем же вопросом.
+    /// Что прислал скрипт звука: блок — в канал Efirra; ошибка — конец связи; «Прекратить показ»
+    /// (захват остановили) — ещё и отказ сайту, как «Отмена».
     fn tab_audio_message(&mut self, id: u32, payload: &str, context: i64) {
         use crate::tab_audio::{parse, Message};
         let Some(message) = parse(payload) else {
@@ -1494,7 +1701,19 @@ impl Browser {
             }
             Message::Failed(reason) => {
                 eprintln!("[vervalivo] звук вкладки для Efirra остановлен: {reason}");
-                crate::efirra::decline(id);
+                if reason == "stopped" {
+                    let rule = crate::settings::AudioRule {
+                        origin: link.origin.clone(),
+                        exe: link.app.exe.clone(),
+                        name: link.app.name.clone(),
+                        allow: false,
+                    };
+                    if let Some(tab) = self.tab_mut(id) {
+                        tab.audio_ok = None;
+                    }
+                    self.settings.set_audio_rule(rule);
+                    self.settings.save(&self.session_dir);
+                }
                 self.stop_tab_audio(id);
             }
         }
@@ -1900,8 +2119,9 @@ impl Browser {
                         h.visit(&tab.url, &tab.title);
                     }
                 }
-                if ok {
-                    self.start_tab_audio(id);
+                if ok && self.tab(id).is_some_and(|t| t.efirra_audio.is_some()) {
+                    // тот же сайт с разрешением — захват; другой — решаем заново
+                    self.tab_audio_decide(id, false);
                 }
             }
             Event::Failed(id, status, target) => {
@@ -2045,7 +2265,8 @@ impl Browser {
             Event::Password(tab, url, json, context) => {
                 self.password_message(tab, &url, json, context)
             }
-            Event::EfirraAudio(id, pipe) => self.efirra_audio(id, &pipe),
+            Event::EfirraAudio(audio) => self.efirra_audio(audio),
+            Event::Capture(ask) => self.capture_starting(ask),
             Event::TabAudio(id, payload, context) => self.tab_audio_message(id, &payload, context),
             Event::Source(url, json) => {
                 let text = serde_json::from_str::<serde_json::Value>(&json)
@@ -2461,6 +2682,7 @@ impl Browser {
             back_to: None,
             pw_context: None,
             efirra_audio: None,
+            audio_ok: None,
         }
     }
 
@@ -2525,6 +2747,7 @@ impl Browser {
             back_to: None,
             pw_context: None,
             efirra_audio: None,
+            audio_ok: None,
         };
         let at = after.map_or(self.tabs.len(), |i| (i + 1).min(self.tabs.len()));
         self.tabs.insert(at, tab);
@@ -2862,6 +3085,16 @@ impl Browser {
 
     /// Отказать на все вопросы вкладки, не запоминая.
     fn drop_asks(&mut self, tab: u32) {
+        if self.captures.iter().any(|c| c.tab == tab) {
+            let (gone, keep): (Vec<_>, Vec<_>) = std::mem::take(&mut self.captures)
+                .into_iter()
+                .partition(|c| c.tab == tab);
+            self.captures = keep;
+            for c in gone {
+                c.answer(false);
+            }
+            self.panel_dirty = true;
+        }
         if !self.asks.iter().any(|a| a.tab == tab) {
             return;
         }
@@ -3528,6 +3761,20 @@ impl Browser {
                 }
                 serde_json::json!({ "origin": first.origin, "kinds": kinds })
             });
+        // своё окно разрешения: звук вкладки для программы, потом показ экрана сайтом
+        let cap_ask = self
+            .tab(self.active)
+            .and_then(|t| t.efirra_audio.as_ref())
+            .filter(|l| l.asking)
+            .map(|l| {
+                serde_json::json!({ "kind": "tabAudio", "origin": l.origin, "app": l.app.name })
+            })
+            .or_else(|| {
+                self.captures
+                    .iter()
+                    .find(|c| c.tab == self.active)
+                    .map(|c| serde_json::json!({ "kind": "capture", "origin": c.origin }))
+            });
         let store_installed = store.as_ref().is_some_and(|id| {
             self.exts
                 .iter()
@@ -3561,6 +3808,7 @@ impl Browser {
             "store": store,
             "storeInstalled": store_installed,
             "ask": ask,
+            "capAsk": cap_ask,
             "private": self.private,
             "maximized": unsafe { IsZoomed(self.window).as_bool() },
             "profile": self.profile,
@@ -3927,6 +4175,15 @@ impl Browser {
                 if let (Some(b), Some(url)) = (&self.bookmarks, msg["url"].as_str()) {
                     b.remove(url);
                     self.push_bookmarks();
+                }
+            }
+            Some("capAsk") => {
+                // своё окно разрешения: звук вкладки для программы или показ экрана сайтом
+                let allow = msg["allow"].as_bool() == Some(true);
+                if msg["kind"] == "tabAudio" {
+                    self.answer_tab_audio(allow, allow && msg["always"].as_bool() == Some(true));
+                } else {
+                    self.answer_capture(allow);
                 }
             }
             Some("permission") => {
@@ -5983,8 +6240,15 @@ impl Browser {
                     self.settings.blocked.retain(|b| *b != entry);
                     self.settings.save(&self.session_dir);
                 }
+                // звук вкладки для программы — свой список в настройках, не WebView2
+                let audio = msg["kind"] == "tabAudio";
+                if msg["cmd"] == "permissionReset" && audio {
+                    let origin = msg["origin"].as_str().unwrap_or_default();
+                    self.settings.forget_audio_rule(origin, msg["app"].as_str());
+                    self.settings.save(&self.session_dir);
+                }
                 // запреты на весь сайт — свои, к списку WebView2
-                let ours: Vec<serde_json::Value> = self
+                let mut ours: Vec<serde_json::Value> = self
                     .settings
                     .blocked
                     .iter()
@@ -5993,6 +6257,12 @@ impl Browser {
                         serde_json::json!({ "origin": site, "kind": kind, "allow": false, "site": true })
                     })
                     .collect();
+                ours.extend(self.settings.tab_audio.iter().map(|r| {
+                    serde_json::json!({
+                        "origin": r.origin, "kind": "tabAudio", "allow": r.allow,
+                        "app": r.exe, "appName": r.name,
+                    })
+                }));
                 let page = view.clone();
                 let send_list = move || unsafe {
                     let target = page.clone();
@@ -6005,7 +6275,7 @@ impl Browser {
                     });
                 };
                 unsafe {
-                    if msg["cmd"] == "permissionReset" && !whole_site {
+                    if msg["cmd"] == "permissionReset" && !whole_site && !audio {
                         let origin = msg["origin"].as_str().unwrap_or_default();
                         let kind = msg["kind"].as_str().unwrap_or_default();
                         crate::permissions::reset(&view, origin, kind, send_list);
@@ -6672,15 +6942,26 @@ pub fn browser_arguments(settings: &Settings) -> String {
             args.push(format!("--user-agent=\"{}\"", chrome_user_agent(&major)));
         }
     }
-    // проверка звука вкладки за экраном: нажать «Разрешить» там некому. Только с тестовой папкой
+    // звук вкладки для Efirra без окна WebView2: «эту вкладку» флаг выдаёт сразу, а чужие захваты
+    // проходят своё окно (`ScreenCaptureStarting`, есть с движка 131) — без него флаг не ставим
+    if webview2_major()
+        .and_then(|m| m.parse::<u32>().ok())
+        .is_some_and(|m| m >= CAPTURE_GUARD_MAJOR)
+    {
+        args.push(CAPTURE_FLAG.to_string());
+    }
+    // проверка звука вкладки за экраном: звук страницы без щелчка. Только с тестовой папкой
     if std::env::var_os("VERVALIVO_HOME").is_some()
         && std::env::var_os("VERVALIVO_TEST_TAB_CAPTURE").is_some()
     {
-        args.push("--auto-accept-this-tab-capture".to_string());
         args.push("--autoplay-policy=no-user-gesture-required".to_string());
     }
     args.join(" ")
 }
+
+/// Флаг захвата своей вкладки без окна WebView2 и движок, с которого есть сторож `ScreenCaptureStarting`.
+pub const CAPTURE_FLAG: &str = "--auto-accept-this-tab-capture";
+const CAPTURE_GUARD_MAJOR: u32 = 131;
 
 /// Строка Chrome той же версии, что у движка, — как её шлёт Chrome (младшие цифры скрыты нулями).
 pub fn chrome_user_agent(major: &str) -> String {
@@ -7460,6 +7741,22 @@ unsafe fn wire_page(
                 if let Some(args) = args {
                     let deferral = args.GetDeferral()?;
                     q.push(Event::Download(id, args, deferral));
+                }
+                Ok(())
+            })),
+            &mut token,
+        )?;
+    }
+    // показ экрана или вкладки: флаг `--auto-accept-this-tab-capture` выдал бы сайту его вкладку
+    // молча, поэтому каждый захват сначала проходит своё окно (кроме своего скрипта звука)
+    if let Ok(v27) = view.cast::<ICoreWebView2_27>() {
+        let q = queue.clone();
+        v27.add_ScreenCaptureStarting(
+            &ScreenCaptureStartingEventHandler::create(Box::new(move |_, args| {
+                let Some(args) = args else { return Ok(()) };
+                match crate::permissions::Capture::new(id, args) {
+                    Ok(ask) => q.push(Event::Capture(ask)),
+                    Err(e) => eprintln!("[vervalivo] показ экрана: {e}"),
                 }
                 Ok(())
             })),

@@ -579,6 +579,7 @@
       perm_midi: "MIDI-устройства",
       perm_windows: "Окна на всех экранах",
       perm_other: "Особое разрешение",
+      perm_tabAudio: "Звук вкладки для программы {a}",
       extTitle: "Расширения",
       extHint: "Ставятся со страницы расширения в Chrome Web Store кнопкой «Установить в Vervalivo» или распакованной папкой в папку расширений.",
       extFolder: "Открыть папку расширений",
@@ -741,6 +742,7 @@
       perm_midi: "MIDI devices",
       perm_windows: "Windows on all screens",
       perm_other: "Special permission",
+      perm_tabAudio: "Tab sound for the program {a}",
       extTitle: "Extensions",
       extHint: "Install them from an extension's Chrome Web Store page with the Add to Vervalivo button, or put an unpacked folder into the extensions folder.",
       extFolder: "Open extensions folder",
@@ -877,13 +879,13 @@
       site.title = p.origin;
       const what = document.createElement("span");
       what.className = "what";
-      what.textContent = t("perm_" + p.kind);
+      what.textContent = t("perm_" + p.kind).replace("{a}", p.appName || "");
       const state = document.createElement("span");
       state.className = "state" + (p.allow ? " allow" : "");
       state.textContent = t(p.allow ? "permAllowed" : "permBlocked");
       const reset = document.createElement("button");
       reset.textContent = t("permReset");
-      reset.onclick = () => { reset.disabled = true; send({ cmd: "permissionReset", origin: p.origin, kind: p.kind, site: !!p.site }); };
+      reset.onclick = () => { reset.disabled = true; send({ cmd: "permissionReset", origin: p.origin, kind: p.kind, site: !!p.site, app: p.app }); };
       row.append(site, what, state, reset);
       return row;
     }) : [Object.assign(document.createElement("p"), { className: "hint", textContent: empty })]));

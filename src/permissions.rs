@@ -1,5 +1,6 @@
 //! Разрешения сайтов: свой вопрос в панели вместо окна WebView2, запомненное хранит
 //! сам WebView2 в профиле (`SavesInProfile`), список и сброс — на странице настроек.
+//! Показ экрана или вкладки (`getDisplayMedia`) — тоже через свой вопрос (`Capture`).
 
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::{
@@ -91,6 +92,50 @@ impl Ask {
                 COREWEBVIEW2_PERMISSION_STATE_DENY
             };
             let _ = self.args.SetState(state);
+            let _ = self.deferral.Complete();
+        }
+    }
+}
+
+/// Сайт хочет снимать экран или вкладку (`ScreenCaptureStarting`): ждёт своего окна Vervalivo.
+/// «Разрешить» — дальше обычный выбор WebView2 (а «эту вкладку» флаг выдаёт сразу), «Отмена» —
+/// у сайта `NotAllowedError`.
+pub struct Capture {
+    pub tab: u32,
+    /// Сайт кадра, который просит (может быть и рамкой на чужой странице).
+    pub origin: String,
+    args: ICoreWebView2ScreenCaptureStartingEventArgs,
+    deferral: ICoreWebView2Deferral,
+}
+
+impl std::fmt::Debug for Capture {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Capture({}, {})", self.tab, self.origin)
+    }
+}
+
+impl Capture {
+    pub unsafe fn new(
+        tab: u32,
+        args: ICoreWebView2ScreenCaptureStartingEventArgs,
+    ) -> WinResult<Self> {
+        let deferral = args.GetDeferral()?;
+        let mut source = PWSTR::null();
+        let frame = args.OriginalSourceFrameInfo()?;
+        frame.Source(&mut source)?;
+        Ok(Self {
+            tab,
+            origin: origin(&take_pwstr(source)),
+            args,
+            deferral,
+        })
+    }
+
+    pub fn answer(self, allow: bool) {
+        unsafe {
+            if !allow {
+                let _ = self.args.SetCancel(true);
+            }
             let _ = self.deferral.Complete();
         }
     }

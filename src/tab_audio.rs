@@ -3,14 +3,28 @@
 //! (`getDisplayMedia` с `preferCurrentTab`) в изолированном мире своего скрипта, а браузер пишет
 //! отсчёты в именованный канал Efirra. Контракт — `docs/EFIRRA.md`.
 //!
-//! Захват — только после «Разрешить» в окне самого WebView2: флага `--auto-accept-this-tab-capture`
-//! нет, иначе любой сайт молча снимал бы свою вкладку вместе с чужими рамками. Сайт поток не получает:
-//! скрипт и канал к браузеру живут в отдельном мире.
+//! Захват — только после «Разрешить» в своём окне Vervalivo (или по запомненному разрешению сайта).
+//! Окно WebView2 «Разрешить … просматривать эту вкладку?» снимает флаг `--auto-accept-this-tab-capture`,
+//! а чтобы сайты не снимали себя молча, каждый чужой захват проходит своё окно (`ScreenCaptureStarting`
+//! в `browser.rs`). Сайт поток не получает: скрипт и канал к браузеру живут в отдельном мире.
+//! Канал — только `efirra-tab-audio-…`, и держать его должен `efirra.exe`: чужим программам звук не идёт.
 
 use std::io::Write;
+use std::os::windows::fs::OpenOptionsExt;
+use std::os::windows::io::AsRawHandle;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{sync_channel, SyncSender, TrySendError};
 use std::sync::Arc;
+
+use windows::core::{HSTRING, PCWSTR, PWSTR};
+use windows::Win32::Foundation::{CloseHandle, HANDLE};
+use windows::Win32::Storage::FileSystem::{
+    GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW,
+};
+use windows::Win32::System::Pipes::GetNamedPipeServerProcessId;
+use windows::Win32::System::Threading::{
+    OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+};
 
 /// Изолированный мир скрипта звука: свой глобальный объект, сайт его не видит.
 pub const WORLD: &str = "vervalivo-efirra-audio";
@@ -24,6 +38,8 @@ const SAMPLE_RATE: u32 = 48_000;
 const CHANNELS: u32 = 2;
 /// Канал Efirra: только такие имена, без путей и чужих каналов.
 const PIPE_PREFIX: &str = r"\\.\pipe\efirra-tab-audio-";
+/// Чей канал принимаем: только программа с этим файлом.
+pub const APP_EXE: &str = "efirra.exe";
 /// Сколько блоков ждёт записи: Efirra задумалась — новые блоки отбрасываются, память не растёт.
 const QUEUE: usize = 64;
 
@@ -107,6 +123,120 @@ pub fn pipe_ok(name: &str) -> bool {
         && name.len() > PIPE_PREFIX.len()
 }
 
+/// Программа, которая держит канал: файл (ключ запомненных разрешений) и имя для людей.
+#[derive(Clone, Debug, PartialEq)]
+pub struct App {
+    /// Имя файла строчными: `efirra.exe`.
+    pub exe: String,
+    /// Описание из сведений о версии файла («Efirra»), нет — имя файла без `.exe`.
+    pub name: String,
+}
+
+/// Файл программы — наш собеседник: только `efirra.exe`, где бы он ни стоял.
+pub fn app_ok(path: &str) -> bool {
+    path.rsplit(['\\', '/'])
+        .next()
+        .is_some_and(|f| f.eq_ignore_ascii_case(APP_EXE))
+}
+
+/// Подключается к каналу на запись и проверяет, кто его держит. Заголовок не пишет: звук и
+/// заголовок — только после разрешения (`Writer::header`).
+pub fn open(pipe: &str) -> Result<(std::fs::File, App), String> {
+    if !pipe_ok(pipe) {
+        return Err("не канал Efirra".to_string());
+    }
+    // запись и чтение свойств канала (без этого Windows не скажет, чей он)
+    const GENERIC_WRITE: u32 = 0x4000_0000;
+    const FILE_READ_ATTRIBUTES: u32 = 0x80;
+    let file = std::fs::OpenOptions::new()
+        .write(true)
+        .access_mode(GENERIC_WRITE | FILE_READ_ATTRIBUTES)
+        .open(pipe)
+        .map_err(|e| format!("канал Efirra: {e}"))?;
+    let mut pid = 0u32;
+    unsafe { GetNamedPipeServerProcessId(HANDLE(file.as_raw_handle()), &mut pid) }
+        .map_err(|e| format!("чей канал: {e}"))?;
+    let path = exe_path(pid).ok_or("чей канал: процесс не открылся")?;
+    if !app_ok(&path) {
+        return Err(format!("канал держит не Efirra: {path}"));
+    }
+    let file_name = path.rsplit(['\\', '/']).next().unwrap_or(APP_EXE);
+    let name = file_description(&path)
+        .map(|d| d.trim().to_string())
+        .filter(|d| !d.is_empty() && d.chars().count() <= 64)
+        .unwrap_or_else(|| file_name[..file_name.len() - 4].to_string());
+    Ok((
+        file,
+        App {
+            exe: file_name.to_ascii_lowercase(),
+            name,
+        },
+    ))
+}
+
+/// Полный путь к exe процесса.
+fn exe_path(pid: u32) -> Option<String> {
+    unsafe {
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let mut buf = vec![0u16; 1024];
+        let mut len = buf.len() as u32;
+        let ok = QueryFullProcessImageNameW(
+            process,
+            PROCESS_NAME_WIN32,
+            PWSTR(buf.as_mut_ptr()),
+            &mut len,
+        );
+        let _ = CloseHandle(process);
+        ok.ok()?;
+        Some(String::from_utf16_lossy(&buf[..len as usize]))
+    }
+}
+
+/// Описание программы из сведений о версии её файла: так её называет Диспетчер задач.
+fn file_description(path: &str) -> Option<String> {
+    let path = HSTRING::from(path);
+    unsafe {
+        let size = GetFileVersionInfoSizeW(&path, None);
+        if size == 0 {
+            return None;
+        }
+        let mut data = vec![0u8; size as usize];
+        GetFileVersionInfoW(&path, None, size, data.as_mut_ptr().cast()).ok()?;
+        let block = data.as_ptr().cast();
+        let mut found: *mut std::ffi::c_void = std::ptr::null_mut();
+        let mut length = 0u32;
+        if !VerQueryValueW(
+            block,
+            windows::core::w!("\\VarFileInfo\\Translation"),
+            &mut found,
+            &mut length,
+        )
+        .as_bool()
+            || length < 4
+        {
+            return None;
+        }
+        let language = found as *const u16;
+        let (language, codepage) = (*language, *language.add(1));
+        for field in ["FileDescription", "ProductName"] {
+            let key = HSTRING::from(format!(
+                "\\StringFileInfo\\{language:04x}{codepage:04x}\\{field}"
+            ));
+            if VerQueryValueW(block, PCWSTR(key.as_ptr()), &mut found, &mut length).as_bool()
+                && length > 0
+            {
+                let text = std::slice::from_raw_parts(found as *const u16, length as usize);
+                let end = text.iter().position(|c| *c == 0).unwrap_or(text.len());
+                let text = String::from_utf16_lossy(&text[..end]);
+                if !text.trim().is_empty() {
+                    return Some(text);
+                }
+            }
+        }
+        None
+    }
+}
+
 /// Что прислал скрипт звука.
 #[derive(Debug, PartialEq)]
 pub enum Message {
@@ -165,20 +295,8 @@ pub struct Writer {
 }
 
 impl Writer {
-    /// Подключается к каналу и сразу пишет заголовок: Efirra проверяет, кто подключился и что прислал.
-    pub fn connect(pipe: &str) -> Result<Self, String> {
-        if !pipe_ok(pipe) {
-            return Err("не канал Efirra".to_string());
-        }
-        let mut file = std::fs::OpenOptions::new()
-            .write(true)
-            .open(pipe)
-            .map_err(|e| format!("канал Efirra: {e}"))?;
-        let mut head = HEADER.to_vec();
-        head.extend_from_slice(&SAMPLE_RATE.to_le_bytes());
-        head.extend_from_slice(&CHANNELS.to_le_bytes());
-        file.write_all(&head)
-            .map_err(|e| format!("канал Efirra: {e}"))?;
+    /// Пишет в открытый канал (`open`). Efirra ждёт заголовок, пока человек решает.
+    pub fn new(mut file: std::fs::File) -> Result<Self, String> {
         let (tx, rx) = sync_channel::<Vec<u8>>(QUEUE);
         let dead = Arc::new(AtomicBool::new(false));
         let flag = dead.clone();
@@ -195,6 +313,14 @@ impl Writer {
             })
             .map_err(|e| format!("поток звука: {e}"))?;
         Ok(Self { tx, dead })
+    }
+
+    /// Начало потока: после «Разрешить», раньше звука.
+    pub fn header(&self) -> bool {
+        let mut head = HEADER.to_vec();
+        head.extend_from_slice(&SAMPLE_RATE.to_le_bytes());
+        head.extend_from_slice(&CHANNELS.to_le_bytes());
+        self.send(head)
     }
 
     /// Отдаёт блок. `false` — Efirra больше не слушает.
@@ -221,6 +347,21 @@ mod tests {
         assert!(!pipe_ok(r"\\.\pipe\efirra-tab-audio-..\..\x"));
         assert!(!pipe_ok(r"C:\Windows\x"));
         assert!(!pipe_ok(r"\\server\pipe\efirra-tab-audio-1"));
+    }
+
+    #[test]
+    fn only_efirra_holds_the_pipe() {
+        assert!(app_ok(r"C:\Program Files\Efirra\efirra.exe"));
+        assert!(app_ok(r"D:\x\EFIRRA.EXE"));
+        assert!(!app_ok(r"C:\x\efirra.exe.evil.exe"));
+        assert!(!app_ok(r"C:\x\notefirra.exe"));
+        assert!(!app_ok(
+            r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"
+        ));
+        // имя для людей — из сведений о версии файла
+        let notepad = file_description(r"C:\Windows\System32\notepad.exe").unwrap_or_default();
+        assert!(!notepad.is_empty() && !notepad.contains('\0'), "{notepad}");
+        assert_eq!(file_description(r"C:\nonexistent\x.exe"), None);
     }
 
     #[test]
