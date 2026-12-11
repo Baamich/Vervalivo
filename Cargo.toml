@@ -41,7 +41,7 @@ gtk = "0.19"
 webview2-com = "0.39"
 # тип ответа Windows Hello (IAsyncOperation): уже в сборке через windows, здесь — чтобы назвать
 # его по имени; MIT или Apache-2.0
-windows-future = "0.3"
+windows-future = "0.101"
 # свои объекты COM для событий звука Windows (`#[implement]`): уже в сборке через windows;
 # MIT или Apache-2.0
 windows-core = "0.62"
