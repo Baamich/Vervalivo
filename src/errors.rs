@@ -81,7 +81,9 @@ pub fn shown(status: COREWEBVIEW2_WEB_ERROR_STATUS) -> bool {
 }
 
 /// Скрипт, который рисует страницу ошибки в пустой документ.
-pub fn script(status: COREWEBVIEW2_WEB_ERROR_STATUS, url: &str, ru: bool) -> String {
+/// `http` — код ответа сайта (0 — сайт не ответил): у ответа со своей страницей (404 и т. п.)
+/// рисуется страница сайта, своя — только поверх пустого документа.
+pub fn script(status: COREWEBVIEW2_WEB_ERROR_STATUS, url: &str, ru: bool, http: i32) -> String {
     let host = url
         .split_once("://")
         .map(|(_, r)| r.split(['/', '?', '#']).next().unwrap_or(r))
@@ -109,7 +111,8 @@ pub fn script(status: COREWEBVIEW2_WEB_ERROR_STATUS, url: &str, ru: bool) -> Str
         "text": text.replace("{host}", host),
         "url": url,
         "reload": if ru { "Обновить" } else { "Reload" },
-        "code": status.0,
+        "code": if http > 0 { format!("HTTP {http}") } else { format!("WebView2 {}", status.0) },
+        "http": http,
         "lang": if ru { "ru" } else { "en" },
     });
     format!("({})({data});", PAGE)
@@ -129,6 +132,11 @@ const PAGE: &str = r#"(d) => {
     "<path d='M124 46 A18 18 0 0 1 124 70' class='b'/><path d='M136 36 A32 32 0 0 1 136 80' class='b b2' opacity='.6'/>" +
     "<path d='M148 26 A46 46 0 0 1 148 90' class='b b3' opacity='.3'/></g>" +
     "<path d='M176 40 l14 14 M190 40 l-14 14' stroke='#f2a65a' stroke-width='3' stroke-linecap='round'/></svg>";
+  // сайт ответил своей страницей ошибки (404 Google, GitHub) — она и есть содержимое: не трогаем.
+  // Страница сайта с Trusted Types (Google) не даёт писать строкой: document.open() её стёр бы,
+  // а запись упала бы — оставалась пустая чёрная вкладка (2026-12-11). Такой документ не трогаем
+  if (d.http && document.body && document.body.innerText.trim()) return;
+  try { document.createElement("div").innerHTML = ""; } catch (e) { return; }
   document.open();
   document.write("<!doctype html><html><head><meta charset='utf-8'><title></title><style>" +
     "html,body{margin:0;height:100%;background:#0e1322;color:#e6e9f2;font:15px 'Segoe UI',sans-serif}" +
@@ -158,7 +166,7 @@ const PAGE: &str = r#"(d) => {
     go.hidden = false;
     go.onclick = () => window.chrome.webview.postMessage({ vzCertProceed: true });
   }
-  document.querySelector(".code").textContent = "WebView2 " + d.code;
+  document.querySelector(".code").textContent = d.code;
 }"#;
 
 #[cfg(test)]
@@ -171,6 +179,7 @@ mod tests {
             COREWEBVIEW2_WEB_ERROR_STATUS_HOST_NAME_NOT_RESOLVED,
             "https://nope.invalid/a?b",
             true,
+            0,
         );
         assert!(s.contains("nope.invalid не найден"));
         assert!(!shown(COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED));
@@ -179,8 +188,17 @@ mod tests {
             COREWEBVIEW2_WEB_ERROR_STATUS_UNKNOWN,
             "https://x/\"</script><b>",
             false,
+            0,
         );
         assert!(s.contains(r#"\"</script><b>"#));
+        // сайт ответил 404: код ответа в странице, своя рисуется только поверх пустого документа
+        let s = script(
+            COREWEBVIEW2_WEB_ERROR_STATUS_UNKNOWN,
+            "https://x/",
+            true,
+            404,
+        );
+        assert!(s.contains("HTTP 404") && s.contains("d.http && document.body"));
     }
 
     #[test]
@@ -222,9 +240,9 @@ mod tests {
             COREWEBVIEW2_WEB_ERROR_STATUS(13),
             "https://example.com/"
         ));
-        let local = script(invalid, "https://localhost:8443/", true);
+        let local = script(invalid, "https://localhost:8443/", true, 0);
         assert!(local.contains("Всё равно перейти\"") && local.contains("домашней сети"));
-        let public = script(invalid, "https://example.com/", true);
+        let public = script(invalid, "https://example.com/", true, 0);
         assert!(public.contains("(небезопасно)") && public.contains("украсть"));
     }
 }

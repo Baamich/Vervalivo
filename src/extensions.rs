@@ -132,7 +132,8 @@ fn stale_ids(folders: &[PathBuf]) -> Vec<String> {
 /// Поставить все папки из `Extensions/`. Когда все ответили (встали или нет) — `ExtensionsReady`:
 /// первые переходы вкладок ждут его, иначе прокси или блокировщик включался посреди загрузки
 /// страницы, и та оставалась недогруженной.
-pub fn load(view: &ICoreWebView2, dir: &Path, queue: &Rc<Queue>) {
+/// `updated` — папки, которые только что обновились: их ставим заново в любом случае.
+pub fn load(view: &ICoreWebView2, dir: &Path, queue: &Rc<Queue>, updated: &[String]) {
     let ready = || queue.push(crate::browser::Event::ExtensionsReady);
     let Ok(entries) = std::fs::read_dir(dir) else {
         ready();
@@ -163,28 +164,19 @@ pub fn load(view: &ICoreWebView2, dir: &Path, queue: &Rc<Queue>) {
             !hidden && p.join("manifest.json").is_file()
         })
         .collect();
-    let folders_for_stale = folders.clone();
     if folders.is_empty() {
         ready();
+        return;
     }
-    let left = Rc::new(std::cell::Cell::new(folders.len()));
-    // выключенное WebView2 помнит в профиле, и такую папку поставить снова не даёт:
-    // сначала включаем всё, ставим папки, выключенные у нас — выключаем снова (`add`)
-    let start: Rc<dyn Fn()> = {
-        let profile = profile.clone();
-        let queue = queue.clone();
-        let folders = RefCell::new(Some(folders));
-        Rc::new(move || {
-            for folder in folders.borrow_mut().take().into_iter().flatten() {
-                add(&profile, folder, &queue, Some(left.clone()));
-            }
-        })
-    };
-    let go = start.clone();
-    let stale = stale_ids(&folders_for_stale);
+    let stale = stale_ids(&folders);
+    let off_names = off_list(dir);
+    let updated = updated.to_vec();
+    let queue = queue.clone();
+    let start_profile = profile.clone();
     let handler =
         ProfileGetBrowserExtensionsCompletedHandler::create(Box::new(move |result, list| unsafe {
-            let mut off = Vec::new();
+            // что уже стоит в профиле: номер → (расширение, включено ли)
+            let mut installed = Vec::new();
             if let Some(list) = list.filter(|_| result.is_ok()) {
                 let mut count = 0u32;
                 let _ = list.Count(&mut count);
@@ -194,7 +186,8 @@ pub fn load(view: &ICoreWebView2, dir: &Path, queue: &Rc<Queue>) {
                     };
                     let mut eid = PWSTR::null();
                     let _ = ext.Id(&mut eid);
-                    if stale.contains(&take_pwstr(eid)) {
+                    let eid = take_pwstr(eid);
+                    if stale.contains(&eid) {
                         // папки по этому номеру уже нет: запись убираем, данные её не нужны
                         let _ = ext.Remove(&BrowserExtensionRemoveCompletedHandler::create(
                             Box::new(|_| Ok(())),
@@ -203,17 +196,70 @@ pub fn load(view: &ICoreWebView2, dir: &Path, queue: &Rc<Queue>) {
                     }
                     let mut on = windows::core::BOOL(1);
                     let _ = ext.IsEnabled(&mut on);
-                    if !on.as_bool() {
-                        off.push(ext);
+                    installed.push((eid, ext, on.as_bool()));
+                }
+            }
+            // профиль помнит поставленное и сам поднимает его с движком; повторная установка той
+            // же папки — переустановка (документация `AddBrowserExtension`), у AdBlock — 16 с
+            // (2026-12-11), и всё это время первые вкладки ждали. Ставим только то, чего в
+            // профиле нет: новое, обновлённое (новое содержимое папки WebView2 из профиля
+            // убирает сам) и папки, номер которых заранее не узнать
+            let mut to_add = std::collections::VecDeque::new();
+            let mut to_enable = Vec::new();
+            for folder in &folders {
+                let name = folder
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                let want_on = !off_names.contains(&name);
+                let found = folder_id(folder)
+                    .filter(|_| !updated.contains(&name))
+                    .and_then(|id| {
+                        installed
+                            .iter()
+                            .find(|(eid, _, _)| *eid == id)
+                            .map(|(eid, ext, on)| (eid.clone(), ext.clone(), *on))
+                    });
+                match found {
+                    Some((eid, ext, on)) => {
+                        let mut ext_name = PWSTR::null();
+                        let _ = ext.Name(&mut ext_name);
+                        if on != want_on {
+                            let _ = ext.Enable(
+                                want_on,
+                                &BrowserExtensionEnableCompletedHandler::create(Box::new(|_| {
+                                    Ok(())
+                                })),
+                            );
+                        }
+                        let mut info = describe(folder, eid, take_pwstr(ext_name));
+                        info.enabled = want_on;
+                        queue.push(Event::Extension(info));
+                    }
+                    None => {
+                        // выключенное WebView2 помнит, и такую папку поставить снова не даёт:
+                        // сначала включить, потом ставить (выключит снова `add`)
+                        if let Some(id) = folder_id(folder) {
+                            if let Some((_, ext, false)) =
+                                installed.iter().find(|(eid, _, _)| *eid == id)
+                            {
+                                to_enable.push(ext.clone());
+                            }
+                        }
+                        to_add.push_back(folder.clone());
                     }
                 }
             }
-            if off.is_empty() {
+            let profile = start_profile.clone();
+            let q = queue.clone();
+            let go = move || add_in_turn(profile.clone(), to_add.clone(), q.clone());
+            if to_enable.is_empty() {
                 go();
                 return Ok(());
             }
-            let left = Rc::new(std::cell::Cell::new(off.len()));
-            for ext in off {
+            let left = Rc::new(std::cell::Cell::new(to_enable.len()));
+            let go: Rc<dyn Fn()> = Rc::new(go);
+            for ext in to_enable {
                 let mine = left.clone();
                 let go = go.clone();
                 let done = BrowserExtensionEnableCompletedHandler::create(Box::new(move |_| {
@@ -223,8 +269,7 @@ pub fn load(view: &ICoreWebView2, dir: &Path, queue: &Rc<Queue>) {
                     }
                     Ok(())
                 }));
-                let result = ext.Enable(true, &done);
-                if result.is_err() {
+                if ext.Enable(true, &done).is_err() {
                     left.set(left.get() - 1);
                 }
             }
@@ -235,9 +280,19 @@ pub fn load(view: &ICoreWebView2, dir: &Path, queue: &Rc<Queue>) {
         }));
     unsafe {
         if profile.GetBrowserExtensions(&handler).is_err() {
-            start();
+            ready();
         }
     }
+}
+
+/// Номер, под которым папка стоит в профиле: с ключом магазина — имя папки (номер магазина,
+/// `store::store_key`), без ключа — от пути. Ключ есть, а имя не номер — не знаем (`None`).
+fn folder_id(folder: &Path) -> Option<String> {
+    if crate::store::has_key(folder) {
+        let name = folder.file_name()?.to_string_lossy().into_owned();
+        return crate::store::is_id(&name).then_some(name);
+    }
+    path_id(folder)
 }
 
 /// Поставить одну распакованную папку (после установки из магазина).
@@ -303,22 +358,42 @@ pub fn remove(view: &ICoreWebView2, ext: &Ext) {
     }
 }
 
-/// `left` — сколько папок запуска ещё не ответило: последняя шлёт `ExtensionsReady`.
+/// Папки запуска — по одной: следующая, когда ответила прошлая; после последней —
+/// `ExtensionsReady`. Все сразу WebView2 158 ставит первую за 0,15 с, а остальные отвечают
+/// через ~21 с (проверено 2026-12-11 на четырёх расширениях MV3), и всё это время первые
+/// вкладки стояли пустыми.
+fn add_in_turn(
+    profile: ICoreWebView2Profile7,
+    mut folders: std::collections::VecDeque<PathBuf>,
+    queue: Rc<Queue>,
+) {
+    let Some(folder) = folders.pop_front() else {
+        queue.push(crate::browser::Event::ExtensionsReady);
+        return;
+    };
+    let next: Rc<dyn Fn()> = {
+        let profile = profile.clone();
+        let queue = queue.clone();
+        let rest = RefCell::new(Some(folders));
+        Rc::new(move || {
+            if let Some(rest) = rest.borrow_mut().take() {
+                add_in_turn(profile.clone(), rest, queue.clone());
+            }
+        })
+    };
+    add(&profile, folder, &queue, Some(next));
+}
+
+/// `answered` — зовётся, когда WebView2 ответил (встало расширение или нет).
 fn add(
     profile: &ICoreWebView2Profile7,
     path: PathBuf,
     queue: &Rc<Queue>,
-    left: Option<Rc<std::cell::Cell<usize>>>,
+    answered: Option<Rc<dyn Fn()>>,
 ) {
-    let answered = {
-        let q = queue.clone();
-        move || {
-            if let Some(left) = &left {
-                left.set(left.get().saturating_sub(1));
-                if left.get() == 0 {
-                    q.push(crate::browser::Event::ExtensionsReady);
-                }
-            }
+    let answered = move || {
+        if let Some(f) = &answered {
+            f();
         }
     };
     {
@@ -439,26 +514,7 @@ fn safe_join(dir: &Path, rel: &str) -> Option<PathBuf> {
     Some(dir.join(rel))
 }
 
-pub fn base64(bytes: &[u8]) -> String {
-    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
-    for chunk in bytes.chunks(3) {
-        let b = [
-            chunk[0],
-            *chunk.get(1).unwrap_or(&0),
-            *chunk.get(2).unwrap_or(&0),
-        ];
-        let n = (b[0] as u32) << 16 | (b[1] as u32) << 8 | b[2] as u32;
-        for i in 0..4 {
-            if i <= chunk.len() {
-                out.push(T[(n >> (18 - 6 * i) & 63) as usize] as char);
-            } else {
-                out.push('=');
-            }
-        }
-    }
-    out
-}
+pub use crate::pages::base64;
 
 #[cfg(test)]
 mod tests {

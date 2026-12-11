@@ -4,12 +4,14 @@
 //! ищет `<link rel=icon>` и качает картинку.
 
 use std::io::Read;
+#[cfg(windows)]
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use serde_json::{json, Value};
 
+#[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 /// Сколько читаем от страницы в поисках `<link rel=icon>`: он в `<head>`.
 const HTML_LIMIT: usize = 400 * 1024;
@@ -214,7 +216,7 @@ pub fn fetch_icon(url: &str) -> Option<String> {
             if let Some(mime) = mime(&bytes) {
                 return Some(format!(
                     "data:{mime};base64,{}",
-                    crate::extensions::base64(&bytes)
+                    crate::pages::base64(&bytes)
                 ));
             }
         }
@@ -228,7 +230,7 @@ pub fn fetch_image(href: &str) -> Option<String> {
     let mime = mime(&bytes)?;
     Some(format!(
         "data:{mime};base64,{}",
-        crate::extensions::base64(&bytes)
+        crate::pages::base64(&bytes)
     ))
 }
 
@@ -237,7 +239,11 @@ fn curl(url: &str, limit: usize) -> Option<Vec<u8>> {
     if !url_ok(url) {
         return None;
     }
-    let mut child = Command::new("curl.exe")
+    // curl есть в Windows 10 с 1803, в macOS и почти в каждом Linux
+    let mut command = Command::new(if cfg!(windows) { "curl.exe" } else { "curl" });
+    #[cfg(windows)]
+    command.creation_flags(CREATE_NO_WINDOW);
+    let mut child = command
         // -g: [] и {} в адресе — просто знаки; адрес отдельным аргументом после «--»
         .args([
             "-sSLfg",
@@ -253,7 +259,6 @@ fn curl(url: &str, limit: usize) -> Option<Vec<u8>> {
         .arg(url)
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
-        .creation_flags(CREATE_NO_WINDOW)
         .spawn()
         .ok()?;
     let mut out = Vec::new();

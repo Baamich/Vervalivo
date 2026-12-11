@@ -401,6 +401,7 @@ impl Settings {
         {
             s.apply(&v);
         }
+        #[cfg(windows)]
         crate::efirra::set_rules(&s.tab_audio);
         s
     }
@@ -429,6 +430,7 @@ impl Settings {
         if let Err(e) = result {
             eprintln!("[vervalivo] настройки не сохранились: {e}");
         }
+        #[cfg(windows)]
         crate::efirra::set_rules(&self.tab_audio);
     }
 }
@@ -463,6 +465,8 @@ mod tests {
         assert!(s.tab_audio.is_empty());
     }
 
+    // аргументы движка — только у WebView2
+    #[cfg(windows)]
     #[test]
     fn fps60_is_on_by_default_and_saved() {
         let mut s = Settings::default();

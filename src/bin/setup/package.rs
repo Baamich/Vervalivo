@@ -347,7 +347,8 @@ mod tests {
             "<Identity Name=\"{NAME}\" Publisher=\"{PUBLISHER}\" Version=\"{version}\""
         )));
         assert!(manifest.contains(&format!("Application Id=\"{APP_ID}\"")));
-        let build = include_str!("../../../build.rs");
+        // концы строк — как выгрузил git (на Windows бывает CRLF)
+        let build = include_str!("../../../build.rs").replace("\r\n", "\n");
         assert!(build.contains(&format!(
             "publisher=\"{PUBLISHER}\"\n    packageName=\"{NAME}\" applicationId=\"{APP_ID}\""
         )));

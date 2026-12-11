@@ -196,7 +196,8 @@ pub enum Event {
     Loaded(u32, bool),
     /// Страница не открылась: код ошибки WebView2 — рисуем свою страницу ошибки.
     /// Переход не удался: код и адрес, куда шли (пусто — не знаем).
-    Failed(u32, COREWEBVIEW2_WEB_ERROR_STATUS, String),
+    /// Последнее — код ответа сайта (0 — не ответил).
+    Failed(u32, COREWEBVIEW2_WEB_ERROR_STATUS, String, i32),
     Fullscreen(u32),
     CloseRequested(u32),
     Crashed(u32),
@@ -799,8 +800,13 @@ impl Browser {
         let env = create_environment(data_dir, &browser_arguments(&Settings::load(&session_dir)))?;
         let (chrome, chrome_view) = make_panel(&env, window, &queue)?;
         // скачанные в прошлый раз обновления — на место, потом ставим
-        crate::store::apply_updates(&session_dir.join("Extensions"));
-        crate::extensions::load(&chrome_view, &session_dir.join("Extensions"), &queue);
+        let updated = crate::store::apply_updates(&session_dir.join("Extensions"));
+        crate::extensions::load(
+            &chrome_view,
+            &session_dir.join("Extensions"),
+            &queue,
+            &updated,
+        );
         unsafe {
             remember_target(&chrome_view, &queue);
             watch_targets(&chrome_view, &queue);
@@ -1039,7 +1045,7 @@ impl Browser {
             | Event::Changed(id)
             | Event::Loading(id, _)
             | Event::Loaded(id, _)
-            | Event::Failed(id, _, _)
+            | Event::Failed(id, _, _, _)
             | Event::Fullscreen(id)
             | Event::CloseRequested(id)
             | Event::Crashed(id)
@@ -2124,7 +2130,7 @@ impl Browser {
                     self.tab_audio_decide(id, false);
                 }
             }
-            Event::Failed(id, status, target) => {
+            Event::Failed(id, status, target, http) => {
                 let ru = self.menu_words.borrow().ru;
                 if let Some(tab) = self.tab_mut(id) {
                     let Some(page) = &tab.page else { return };
@@ -2147,7 +2153,7 @@ impl Browser {
                             _ => status,
                         };
                         tab.last_error = Some((url.clone(), status));
-                        let script = crate::errors::script(status, &url, ru);
+                        let script = crate::errors::script(status, &url, ru, http);
                         let _ = page.view.ExecuteScript(
                             &HSTRING::from(script),
                             &ExecuteScriptCompletedHandler::create(Box::new(|_, _| Ok(()))),
@@ -3473,9 +3479,14 @@ impl Browser {
         };
         if let Some(page) = &tab.page {
             unsafe {
-                // пока первая загрузка не дошла, источник ещё about:blank: адрес не затираем
+                // пока первая загрузка не закрепилась, источник ещё about:blank: адрес вкладки
+                // не затираем, даже когда «загрузка» пустой страницы кончилась (обновили, пока
+                // сайт молчал, — адрес пропадал, вкладка становилась пустой, 2026-12-11).
+                // Сам сайт ушёл на about:blank — у него есть история «назад»
                 let url = source(&page.view);
-                if !(url == "about:blank" && tab.loading && !tab.url.is_empty()) {
+                let mut back = BOOL(0);
+                let _ = page.view.CanGoBack(&mut back);
+                if !(url == "about:blank" && !pages::is_blank(&tab.url) && !back.as_bool()) {
                     tab.url = url;
                 }
                 let mut title = PWSTR::null();
@@ -3928,7 +3939,7 @@ impl Browser {
             Some("back") => self.key(Action::Back),
             Some("forward") => self.key(Action::Forward),
             Some("reload") => self.key(Action::Reload),
-            Some("stop") => self.with_view(|v| unsafe { v.Stop() }),
+            Some("stop") => self.stop_active(),
             Some("focusPage") => self.focus_page(),
             Some("newTab") => self.key(Action::NewTab),
             Some("newWindow") => self.key(Action::NewWindow),
@@ -4748,6 +4759,56 @@ impl Browser {
                 PostQuitMessage(0);
             }
         }
+    }
+
+    /// «Стоп». Переход ещё не начался (ждёт расширения или сайт молчит): Stop у WebView2 ничего
+    /// не делает и событий не шлёт — кнопка так и оставалась «стопом», обновить было нельзя.
+    /// Отменяем свой отложенный переход сами; адрес остаётся, «Обновить» его откроет.
+    fn stop_active(&mut self) {
+        let id = self.active;
+        self.with_view(|v| unsafe { v.Stop() });
+        let Some(tab) = self.tab_mut(id) else { return };
+        let Some(page) = tab.page.as_ref() else {
+            return;
+        };
+        if unsafe { source(&page.view) } == "about:blank" {
+            page.navigated.set(true);
+            page.first_url.borrow_mut().take();
+            tab.loading = false;
+            self.stuck.retain(|s| s.0 != id);
+            self.panel_dirty = true;
+        }
+    }
+
+    /// Во вкладке ещё ничего не открылось (about:blank, переход не начался или сайт молчит), а у
+    /// вкладки есть адрес: открыть его. Reload здесь обновил бы пустую страницу, и адрес
+    /// пропал бы. `true` — открыли.
+    fn start_unloaded(&mut self, id: u32) -> bool {
+        let Some(tab) = self.tab(id) else {
+            return false;
+        };
+        let Some(page) = tab.page.as_ref() else {
+            return false;
+        };
+        let url = tab.url.clone();
+        if pages::is_blank(&url) || unsafe { source(&page.view) } != "about:blank" {
+            return false;
+        }
+        let mut back = BOOL(0);
+        unsafe {
+            let _ = page.view.CanGoBack(&mut back);
+        }
+        if back.as_bool() {
+            return false;
+        }
+        page.navigated.set(true);
+        page.first_url.borrow_mut().take();
+        tab.allow_internal.set(pages::is_internal(&url));
+        unsafe {
+            let _ = page.view.Navigate(&HSTRING::from(url.as_str()));
+        }
+        self.stuck.retain(|s| s.0 != id);
+        true
     }
 
     /// Первая загрузка новой страницы висит (сайт так и не ответил, заголовка нет): обновить
@@ -6473,7 +6534,7 @@ impl Browser {
             Action::Reload => {
                 if self.tab(self.active).is_some_and(|t| t.dozing) {
                     self.wake_active();
-                } else {
+                } else if !self.start_unloaded(self.active) {
                     self.with_view(|v| unsafe { v.Reload() });
                 }
             }
@@ -7654,7 +7715,7 @@ unsafe fn wire_page(
                         list.iter().find(|(n, _)| *n == nav).map(|(_, u)| u.clone())
                     })
                     .unwrap_or_default();
-                q.push(Event::Failed(id, status, target));
+                q.push(Event::Failed(id, status, target, http));
             }
             Ok(())
         })),

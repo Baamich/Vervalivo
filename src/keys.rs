@@ -68,8 +68,8 @@ pub fn action(vk: u32, m: Mods) -> Option<Action> {
     let letter = |c: u8| vk == c as u32;
     Some(match (m.ctrl, m.shift, m.alt) {
         (true, false, false) => match vk {
-            _ if letter(b'T') => NewTab,
-            // Ctrl+N — тоже новая вкладка; новое окно — Ctrl+Alt+N
+            // Ctrl+N — новая вкладка (новое окно — Ctrl+Alt+N). Ctrl+T не наш: просьба владельца
+            // 2026-12-11 — новая вкладка одна, Ctrl+N, а Ctrl+T остаётся сайтам
             _ if letter(b'N') => NewTab,
             _ if letter(b'O') => Translator,
             _ if letter(b'W') || vk == F4 => CloseTab,
@@ -131,7 +131,7 @@ mod tests {
 
     #[test]
     fn shortcuts() {
-        assert_eq!(action(b'T' as u32, CTRL), Some(Action::NewTab));
+        assert_eq!(action(b'T' as u32, CTRL), None);
         assert_eq!(action(b'N' as u32, CTRL), Some(Action::NewTab));
         assert_eq!(action(b'O' as u32, CTRL), Some(Action::Translator));
         let ctrl_alt = Mods { alt: true, ..CTRL };

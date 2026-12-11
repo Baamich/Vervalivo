@@ -35,3 +35,24 @@ jobs:
         run: cargo deny check
       - name: Known vulnerabilities (cargo audit)
         run: cargo audit
+  # Linux: the browser on WebKitGTK (src/unix). Format and licenses are checked once above; here —
+  # that it builds, passes clippy and tests. macOS is built with each version tag
+  # (release-unix.yml): its runner minutes cost ten times more.
+  unix:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: WebKitGTK and GTK
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Clippy
+        run: cargo clippy --all-targets -- -D warnings
+      - name: Tests
+        run: cargo test
+      - name: Release build
+        run: cargo build --release --bin vervalivo

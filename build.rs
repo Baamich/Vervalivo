@@ -1,9 +1,11 @@
 //! Значок, версия и манифест в файлах программы: у браузера и установщика манифесты разные.
 
+#[cfg(windows)]
 use std::path::PathBuf;
 
 /// Общая часть манифеста: современный вид кнопок и полей Windows (Common Controls 6) — нужен окну
 /// установщика — и Windows 10 и новее.
+#[cfg(windows)]
 const COMMON: &str = r#"  <dependency>
     <dependentAssembly>
       <assemblyIdentity type="win32" name="Microsoft.Windows.Common-Controls" version="6.0.0.0"
@@ -20,10 +22,23 @@ const COMMON: &str = r#"  <dependency>
 /// WebView2 одним приложением. Пакет не зарегистрирован — exe работает как обычно. Только у
 /// браузера: удостоверение получает любой exe с этой строкой, а установщик удаляет пакет, и
 /// Windows закрыла бы его вместе с пакетом.
+#[cfg(windows)]
 const PACKAGE: &str = r#"  <msix xmlns="urn:schemas-microsoft-com:msix.v1" publisher="CN=Vervalivo Package"
     packageName="Vervalivo" applicationId="Vervalivo"/>"#;
 
 fn main() {
+    // ресурсы exe — только у Windows; на Linux и macOS значок кладут скрипты установки
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
+        return;
+    }
+    windows_resources();
+}
+
+#[cfg(not(windows))]
+fn windows_resources() {}
+
+#[cfg(windows)]
+fn windows_resources() {
     println!("cargo:rerun-if-changed=icons/vervalivo.ico");
     let out = PathBuf::from(std::env::var("OUT_DIR").expect("OUT_DIR"));
     for (bin, package) in [("vervalivo", true), ("vervalivo-setup", false)] {

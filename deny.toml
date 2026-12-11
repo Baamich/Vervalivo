@@ -1,8 +1,14 @@
 # cargo deny check: known vulnerabilities (RustSec), licenses, where crates come from.
-# Runs in GitHub Actions (.github/workflows/ci.yml). Vervalivo is Windows-only.
+# Runs in GitHub Actions (.github/workflows/ci.yml). Windows (WebView2), Linux (WebKitGTK) and
+# macOS (WKWebView) since 0.2.0.
 
 [graph]
-targets = ["x86_64-pc-windows-msvc"]
+targets = [
+    "x86_64-pc-windows-msvc",
+    "x86_64-unknown-linux-gnu",
+    "aarch64-apple-darwin",
+    "x86_64-apple-darwin",
+]
 
 [advisories]
 # known vulnerabilities fail the check; unmaintained and unsound crates too
@@ -15,6 +21,8 @@ ignore = []
 confidence-threshold = 0.93
 # the project rule: MIT, Apache-2.0, BSD, zlib, MPL-2.0 (LGPL only dynamically, GPL/AGPL never).
 # Unicode-3.0: Unicode data tables in unicode-ident (build-time only), a permissive license.
+# Apache-2.0 WITH LLVM-exception: target-lexicon, used only while building the GTK bindings on
+# Linux (system-deps); Apache-2.0 with an extra permission, nothing more restrictive.
 allow = [
     "MIT",
     "Apache-2.0",
@@ -23,6 +31,7 @@ allow = [
     "Zlib",
     "MPL-2.0",
     "Unicode-3.0",
+    "Apache-2.0 WITH LLVM-exception",
 ]
 exceptions = []
 

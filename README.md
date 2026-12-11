@@ -2,7 +2,7 @@
 
 <h1 align="center">Vervalivo</h1>
 
-<p align="center">An everyday browser for Windows on the WebView2 engine: spaces, sleeping tabs, Chrome Web Store extensions — and a light footprint.</p>
+<p align="center">An everyday browser for Windows (WebView2), Linux and macOS (the system WebKit): spaces, sleeping tabs, Chrome Web Store extensions — and a light footprint.</p>
 
 <p align="center"><a href="README.ru.md">Русский</a> · <a href="https://github.com/Baamich/Vervalivo/releases/latest">Download</a> · <a href="docs/CHANGELOG.md">Changelog</a> (in Russian)</p>
 
@@ -43,6 +43,8 @@ It is made to stay out of the way while something heavier runs — a game or a s
 
 ## Install
 
+### Windows
+
 1. Download `Vervalivo-Setup-<version>.exe` from [Releases](https://github.com/Baamich/Vervalivo/releases/latest).
 2. Run it: choose a folder, Start menu and desktop shortcuts. It installs for your user only. Windows asks once for administrator rights (a prompt from CertUtil) to trust the Vervalivo package certificate ([keys/package.cer](keys/package.cer)): with it Task Manager shows the browser and all its WebView2 processes as one entry. Say no and Vervalivo still installs; its processes are just separate entries.
 3. To remove: Windows Settings → Apps → Vervalivo (it removes the package and the certificate too).
@@ -52,6 +54,16 @@ It is made to stay out of the way while something heavier runs — a game or a s
 The files have our own release signature but no paid Windows code-signing certificate yet, so Windows SmartScreen may warn on first launch: **More info → Run anyway**.
 
 **Requirements:** Windows 10 or 11 (64-bit) with the Microsoft Edge WebView2 Runtime — it comes with Windows 11 and current Windows 10.
+
+### Linux and macOS (since 0.2.0, first versions)
+
+There pages are shown by the system engine — WebKitGTK on Linux, WKWebView on macOS; the panel, tabs, address bar with suggestions, bookmarks, history, downloads, new tab and settings are the same as on Windows. Not there yet: Chrome extensions (WebKit can't run them), Efirra, passwords, private and multiple windows, spaces and tab groups, translation; some settings are Windows-only.
+
+**Linux** (x86_64; Ubuntu 22.04+, Debian 12+, Fedora 35+ or newer): install WebKitGTK 4.1 (`sudo apt install libwebkit2gtk-4.1-0`, `sudo dnf install webkit2gtk4.1` or `sudo pacman -S webkit2gtk-4.1`), download `Vervalivo-<version>-linux-x86_64.tar.gz`, unpack it and run `sh install.sh` in its folder. It installs to `~/.local` for your user and adds Vervalivo to the app menu; `sh install.sh --default` also makes it the default browser, `--remove` removes it. Data: `~/.local/share/vervalivo`.
+
+**macOS** 11 or newer (Apple Silicon and Intel): download `Vervalivo-<version>-macos.zip`, unpack it and move `Vervalivo.app` to Applications. The app has no Apple Developer ID signature yet, so the first launch is blocked: open **System Settings → Privacy & Security** and click **Open Anyway** (or run `xattr -dr com.apple.quarantine /Applications/Vervalivo.app` in Terminal). Default browser: System Settings → Desktop & Dock → Default web browser. Data: `~/Library/Application Support/Vervalivo`.
+
+Linux and macOS files have a `.sha256` next to them; the release-key signature and self-update are Windows-only for now.
 
 ## Verifying a download
 
@@ -86,6 +98,8 @@ $h = [Security.Cryptography.SHA256]::Create().ComputeHash((& $bytes $key)); (-jo
 Vervalivo works with Efirra, a streaming app: Efirra opens pages as Vervalivo tabs and can show a Vervalivo tab on stream with your sign-ins and extensions. The protocol is described in [docs/EFIRRA.md](docs/EFIRRA.md) (in Russian).
 
 ## Build from source
+
+Linux: `sh scripts/linux-install.sh` from the repository builds and installs it (the development packages it needs are listed at the top of the script). macOS: install the Xcode command line tools and Rust, then `sh scripts/macos-app.sh` (`--install` copies the app to Applications).
 
 Rust stable (MSVC) on Windows:
 

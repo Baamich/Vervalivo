@@ -2,7 +2,7 @@
 
 <h1 align="center">Vervalivo</h1>
 
-<p align="center">Браузер на каждый день для Windows на движке WebView2: пространства, спящие вкладки, расширения из Chrome Web Store — и малая нагрузка.</p>
+<p align="center">Браузер на каждый день для Windows (WebView2), Linux и macOS (WebKit системы): пространства, спящие вкладки, расширения из Chrome Web Store — и малая нагрузка.</p>
 
 <p align="center"><a href="README.md">English</a> · <a href="https://github.com/Baamich/Vervalivo/releases/latest">Скачать</a> · <a href="docs/CHANGELOG.md">Журнал изменений</a></p>
 
@@ -43,15 +43,27 @@ Vervalivo работает на WebView2 — это Chromium, который у�
 
 ## Установка
 
+### Windows
+
 1. Скачай `Vervalivo-Setup-<версия>.exe` из [релизов](https://github.com/Baamich/Vervalivo/releases/latest).
-2. Запусти: выбери папку, ярлыки в «Пуске» и на рабочем столе. Права администратора не нужны — ставится только для твоего пользователя.
-3. Удалить: Параметры Windows → Приложения → Vervalivo.
+2. Запусти: выбери папку, ярлыки в «Пуске» и на рабочем столе. Ставится только для твоего пользователя. Windows один раз спросит права администратора (окно от CertUtil), чтобы доверять сертификату пакета Vervalivo ([keys/package.cer](keys/package.cer)): с ним Диспетчер задач показывает браузер и все его процессы WebView2 одной строкой. Откажешься — Vervalivo всё равно встанет, процессы будут отдельными строками.
+3. Удалить: Параметры Windows → Приложения → Vervalivo (пакет и сертификат уберутся тоже).
 
 `Vervalivo-<версия>.exe` — тот же браузер без установщика (переносной). Рядом с каждым файлом — `.sha256` и `.sig`, см. [проверку загрузки](#проверка-загрузки).
 
 У файлов есть своя подпись релизов, но пока нет платного сертификата подписи кода Windows, поэтому при первом запуске SmartScreen может предупредить: **Подробнее → Выполнить в любом случае**.
 
 **Нужно:** Windows 10 или 11 (64 бита) со средой Microsoft Edge WebView2 — она есть в Windows 11 и в актуальной Windows 10.
+
+### Linux и macOS (с 0.2.0, первые версии)
+
+Страницы там показывает движок системы — WebKitGTK на Linux, WKWebView на macOS; панель, вкладки, адресная строка с подсказками, закладки, история, загрузки, новая вкладка и настройки — те же, что на Windows. Пока нет: расширений Chrome (WebKit их не умеет), Efirra, паролей, приватного окна и нескольких окон, пространств и групп вкладок, перевода; часть настроек — только для Windows.
+
+**Linux** (x86_64; Ubuntu 22.04+, Debian 12+, Fedora 35+ и новее): поставь WebKitGTK 4.1 (`sudo apt install libwebkit2gtk-4.1-0`, `sudo dnf install webkit2gtk4.1` или `sudo pacman -S webkit2gtk-4.1`), скачай `Vervalivo-<версия>-linux-x86_64.tar.gz`, распакуй и в его папке запусти `sh install.sh`. Ставится в `~/.local` для твоего пользователя и появляется в меню приложений; `sh install.sh --default` — ещё и браузер по умолчанию, `--remove` — удалить. Данные: `~/.local/share/vervalivo`.
+
+**macOS** 11 и новее (Apple Silicon и Intel): скачай `Vervalivo-<версия>-macos.zip`, распакуй и перенеси `Vervalivo.app` в «Программы». Подписи Apple Developer ID у приложения пока нет, поэтому первый запуск macOS заблокирует: открой **Системные настройки → Конфиденциальность и безопасность** и нажми **Всё равно открыть** (или в Терминале `xattr -dr com.apple.quarantine /Applications/Vervalivo.app`). Браузер по умолчанию: Системные настройки → Рабочий стол и Dock → Веб-браузер по умолчанию. Данные: `~/Library/Application Support/Vervalivo`.
+
+У файлов для Linux и macOS рядом `.sha256`; подпись ключом релизов и самообновление пока только на Windows.
 
 ## Проверка загрузки
 
@@ -86,6 +98,8 @@ $h = [Security.Cryptography.SHA256]::Create().ComputeHash((& $bytes $key)); (-jo
 Vervalivo работает вместе с Efirra — программой для эфиров: Efirra открывает страницы вкладками Vervalivo и может показать вкладку Vervalivo в эфире с твоими входами и расширениями. Как устроена связь — [docs/EFIRRA.md](docs/EFIRRA.md).
 
 ## Сборка из исходников
+
+Linux: `sh scripts/linux-install.sh` из репозитория собирает и ставит (нужные пакеты разработки — в начале скрипта). macOS: инструменты командной строки Xcode и Rust, затем `sh scripts/macos-app.sh` (`--install` — в «Программы»).
 
 Rust stable (MSVC) на Windows:
 

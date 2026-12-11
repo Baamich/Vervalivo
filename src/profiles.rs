@@ -48,6 +48,7 @@ pub fn list(base: &Path) -> Vec<String> {
 }
 
 /// Удалить профиль со всеми данными. Открытый (свой процесс жив) не удаляем.
+#[cfg(windows)]
 pub fn remove(base: &Path, name: &str) -> bool {
     let Some(name) = safe(name) else { return false };
     let dir = root(base, Some(&name));
@@ -88,8 +89,11 @@ mod tests {
         assert_eq!(safe(&"я".repeat(41)), None);
         let args = ["vervalivo.exe", "--profile=Дом", "https://a.b/"].map(String::from);
         assert_eq!(from_args(args.into_iter()), Some("Дом".into()));
-        let base = Path::new("C:\\V");
-        assert_eq!(root(base, Some("Дом")), Path::new("C:\\V\\Profiles\\Дом"));
+        let base = Path::new("V");
+        assert_eq!(
+            root(base, Some("Дом")),
+            Path::new("V").join("Profiles").join("Дом")
+        );
         assert_eq!(root(base, None), base);
     }
 }

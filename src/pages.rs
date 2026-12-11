@@ -1,8 +1,11 @@
 //! Свои страницы `vervalivo://…`: вшиты в программу, отдаются из памяти.
 //! Только они могут говорить с браузером: сообщения от остальных страниц не слушаем.
 
+#[cfg(windows)]
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
+#[cfg(windows)]
 use windows::core::HSTRING;
+#[cfg(windows)]
 use windows::Win32::UI::Shell::SHCreateMemStream;
 
 pub const SCHEME: &str = "vervalivo";
@@ -29,7 +32,7 @@ pub fn name(url: &str) -> Option<&str> {
     url[PREFIX.len()..].split(['/', '?', '#']).next()
 }
 
-fn body(name: &str) -> Option<&'static str> {
+pub fn body(name: &str) -> Option<&'static str> {
     Some(match name {
         "history" => include_str!("../ui/history.html"),
         "bookmarks" => include_str!("../ui/bookmarks.html"),
@@ -45,6 +48,7 @@ fn body(name: &str) -> Option<&'static str> {
 }
 
 /// Ответ на запрос к `vervalivo://`; чужое имя — 404.
+#[cfg(windows)]
 pub unsafe fn respond(
     env: &ICoreWebView2Environment,
     args: &ICoreWebView2WebResourceRequestedEventArgs,
@@ -135,6 +139,27 @@ pub fn allowed(page: &str, cmd: &str) -> bool {
 
 /// Что нового по версиям (Настройки → О Vervalivo): `docs/changes.json`, рус. и англ.
 pub const CHANGES: &str = include_str!("../docs/changes.json");
+
+pub fn base64(bytes: &[u8]) -> String {
+    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let b = [
+            chunk[0],
+            *chunk.get(1).unwrap_or(&0),
+            *chunk.get(2).unwrap_or(&0),
+        ];
+        let n = (b[0] as u32) << 16 | (b[1] as u32) << 8 | b[2] as u32;
+        for i in 0..4 {
+            if i <= chunk.len() {
+                out.push(T[(n >> (18 - 6 * i) & 63) as usize] as char);
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
+}
 
 #[cfg(test)]
 mod tests {

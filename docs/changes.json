@@ -1,5 +1,36 @@
 [
   {
+    "version": "0.2.0",
+    "date": "2026-12-11",
+    "items": [
+      {
+        "kind": "new",
+        "ru": "Vervalivo для Linux и macOS. Страницы там показывает движок системы (WebKitGTK и WKWebView), панель, вкладки, адресная строка с подсказками, закладки, история, загрузки, новая вкладка и настройки — свои, как на Windows. Расширений Chrome, Efirra и паролей там пока нет.",
+        "en": "Vervalivo for Linux and macOS. Pages are shown by the system engine (WebKitGTK and WKWebView); the panel, tabs, address bar with suggestions, bookmarks, history, downloads, new tab and settings are Vervalivo's own, as on Windows. Chrome extensions, Efirra and passwords are not there yet."
+      },
+      {
+        "kind": "fixed",
+        "ru": "Запуск без чёрного экрана: расширения больше не ставятся заново при каждом запуске (AdBlock так занимал до 16 секунд), страница начинает грузиться меньше чем через секунду.",
+        "en": "Start without a black screen: extensions are no longer reinstalled on every start (AdBlock took up to 16 seconds), the page starts loading in under a second."
+      },
+      {
+        "kind": "fixed",
+        "ru": "Ссылка, на которой сайт отвечает ошибкой (например, документ Google, которого нет), больше не открывается чёрной пустой вкладкой: видна страница самого сайта.",
+        "en": "A link the site answers with an error (for example, a Google document that does not exist) no longer opens as a black empty tab: the site's own page is shown."
+      },
+      {
+        "kind": "fixed",
+        "ru": "«Обновить» и «Стоп», пока вкладка ещё ничего не загрузила, больше не стирают адрес и не превращают её в пустую вкладку.",
+        "en": "Reload and Stop before a tab has loaded anything no longer erase its address or turn it into an empty tab."
+      },
+      {
+        "kind": "improved",
+        "ru": "Новая вкладка — Ctrl+N; Ctrl+T больше не занят браузером и достаётся сайтам.",
+        "en": "New tab is Ctrl+N; Ctrl+T is no longer taken by the browser and goes to sites."
+      }
+    ]
+  },
+  {
     "version": "0.1.9",
     "date": "2026-12-09",
     "items": [

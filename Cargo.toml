@@ -1,6 +1,6 @@
 [package]
 name = "vervalivo"
-version = "0.1.9"
+version = "0.2.0"
 edition = "2021"
 license = "MIT"
 # два exe: браузер и установщик (`src/bin/vervalivo-setup.rs`); `cargo run` — браузер
@@ -8,7 +8,7 @@ default-run = "vervalivo"
 publish = false
 build = "build.rs"
 
-[build-dependencies]
+[target.'cfg(windows)'.build-dependencies]
 # значок и версия в exe: MIT или Apache-2.0, как в Efirra
 tauri-winres = "0.3"
 # свои ресурсы у браузера и у установщика (манифест пакета — только у браузера): уже в сборке
@@ -16,12 +16,29 @@ tauri-winres = "0.3"
 embed-resource = "3"
 
 [dependencies]
-# WebView2 (движок Chromium из Windows): MIT
-webview2-com = "0.39"
 serde_json = "1"
 # история и закладки: SQLite собирается вместе с программой (общественное достояние), обёртка MIT
 rusqlite = { version = "0.43", features = ["bundled"] }
 
+# Linux и macOS (решено 2026-12-11): WebView2 там нет, страницы показывает движок системы —
+# WebKitGTK и WKWebView — через wry; окно — tao. Обе MIT или Apache-2.0 (их же берёт Tauri)
+[target.'cfg(not(windows))'.dependencies]
+# devtools — окно разработчика страницы (F12), как на Windows
+wry = { version = "0.58", features = ["devtools"] }
+tao = "0.38"
+
+# macOS: строка меню (приложение и «Правка»): без пунктов «Копировать/Вставить» WKWebView не
+# понимает Cmd+C/V/X/A; MIT или Apache-2.0, от авторов tao и wry
+[target.'cfg(target_os = "macos")'.dependencies]
+muda = { version = "0.22", default-features = false }
+
+# свой `gtk::Fixed` для страниц (так работает и Wayland): уже в сборке через tao и wry; MIT
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk = "0.19"
+
+[target.'cfg(windows)'.dependencies]
+# WebView2 (движок Chromium из Windows): MIT
+webview2-com = "0.39"
 # тип ответа Windows Hello (IAsyncOperation): уже в сборке через windows, здесь — чтобы назвать
 # его по имени; MIT или Apache-2.0
 windows-future = "0.3"
@@ -29,7 +46,7 @@ windows-future = "0.3"
 # MIT или Apache-2.0
 windows-core = "0.62"
 
-[dependencies.windows]
+[target.'cfg(windows)'.dependencies.windows]
 version = "0.62"
 features = [
     "ApplicationModel",

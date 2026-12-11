@@ -519,9 +519,11 @@ pub fn describe_folder(dir: &Path) -> Option<Perms> {
 const UPDATES: &str = ".updates";
 
 /// Скачанные обновления — на место старых папок. До установки расширений в WebView2.
-pub fn apply_updates(extensions: &Path) {
+/// Какие папки обновились: их ставим заново.
+pub fn apply_updates(extensions: &Path) -> Vec<String> {
+    let mut done = Vec::new();
     let Ok(entries) = std::fs::read_dir(extensions.join(UPDATES)) else {
-        return;
+        return done;
     };
     for entry in entries.flatten() {
         let new = entry.path();
@@ -532,10 +534,12 @@ pub fn apply_updates(extensions: &Path) {
         }
         let old = extensions.join(&name);
         let _ = std::fs::remove_dir_all(&old);
-        if let Err(e) = std::fs::rename(&new, &old) {
-            eprintln!("[vervalivo] обновление {name} не встало: {e}");
+        match std::fs::rename(&new, &old) {
+            Ok(()) => done.push(name),
+            Err(e) => eprintln!("[vervalivo] обновление {name} не встало: {e}"),
         }
     }
+    done
 }
 
 /// Какие расширения ждут перезапуска, чтобы обновиться.

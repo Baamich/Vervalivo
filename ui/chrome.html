@@ -1061,9 +1061,9 @@
     const items = [
       menuItem(t(tab.pinned ? "tmUnpin" : "tmPin"), () => send({ cmd: "tabAction", id: tab.id, action: tab.pinned ? "unpin" : "pin" })),
     ];
-    if (!tab.pinned) items.push(menuItem(t("tmNewGroup"), () => send({ cmd: "tabAction", id: tab.id, action: "newGroup" })));
+    if (!tab.pinned && !UNIX) items.push(menuItem(t("tmNewGroup"), () => send({ cmd: "tabAction", id: tab.id, action: "newGroup" })));
     // в уже существующую группу окна
-    for (const g of state.groups || []) {
+    for (const g of UNIX ? [] : state.groups || []) {
       if (g.id === tab.group) continue;
       const item = menuItem(t("tmToGroup").replace("{name}", g.name || t("tmGroupUnnamed")),
         () => send({ cmd: "tabAction", id: tab.id, action: "toGroup:" + g.id }));
@@ -1073,11 +1073,9 @@
       items.push(item);
     }
     if (tab.group) items.push(menuItem(t("tmUngroup"), () => send({ cmd: "tabAction", id: tab.id, action: "ungroup" })));
-    items.push(
-      menuItem(t("tmDuplicate"), () => send({ cmd: "tabAction", id: tab.id, action: "duplicate" })),
-      menuItem(t(tab.muted ? "unmute" : "mute"), () => send({ cmd: "mute", id: tab.id })),
-    );
-    if (state.tabs.length > 1) items.push(menuItem(t("tmNewWindow"), () => send({ cmd: "tabAction", id: tab.id, action: "newWindow" })));
+    items.push(menuItem(t("tmDuplicate"), () => send({ cmd: "tabAction", id: tab.id, action: "duplicate" })));
+    if (!UNIX) items.push(menuItem(t(tab.muted ? "unmute" : "mute"), () => send({ cmd: "mute", id: tab.id })));
+    if (state.tabs.length > 1 && !UNIX) items.push(menuItem(t("tmNewWindow"), () => send({ cmd: "tabAction", id: tab.id, action: "newWindow" })));
     items.push(
       sep(),
       menuItem(t("tmClose"), () => send({ cmd: "close", id: tab.id })),
@@ -2027,9 +2025,13 @@
   });
 
   // ---------- меню ----------
+  // Linux и macOS (`html.unix`): одно окно, без паролей; на macOS — значки клавиш Mac
+  const UNIX = document.documentElement.classList.contains("unix");
+  const MAC = document.documentElement.dataset.os === "macos";
+  const keyLabel = (k) => MAC ? k.replace("Ctrl+", "\u2318").replace("Alt+", "\u2325").replace("Shift+", "\u21e7") : k;
   const menuEl = $("menu");
   const MENU = [
-    ["newTab", "mNewTab", "Ctrl+T"],
+    ["newTab", "mNewTab", "Ctrl+N"],
     ["newWindow", "mNewWindow", "Ctrl+Alt+N"],
     ["privateWindow", "mPrivateWindow", "Ctrl+Shift+N"],
     null,
@@ -2040,7 +2042,7 @@
     ["fullscreen", "mFullscreen", "F11"],
     null,
     ["settings", "mSettings", ""],
-  ];
+  ].filter((m) => !UNIX || !m || !["newWindow", "privateWindow", "passwords"].includes(m[0]));
 
   function closeMenu() {
     if (menuEl.hidden) return;
@@ -2056,7 +2058,7 @@
       const name = document.createElement("span");
       name.textContent = t(m[1]);
       const key = document.createElement("kbd");
-      key.textContent = m[2];
+      key.textContent = keyLabel(m[2]);
       el.append(name, key);
       el.addEventListener("pointerdown", (e) => {
         e.preventDefault();
