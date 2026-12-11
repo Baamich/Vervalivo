@@ -60,7 +60,8 @@ pub fn parse(json: &str) -> Option<Release> {
             .as_str()
             .unwrap_or_default()
             .chars()
-            .take(4000)
+            // текст релиза на двух языках: английская половина — после русской
+            .take(16_000)
             .collect(),
     })
 }

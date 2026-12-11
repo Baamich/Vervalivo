@@ -4728,7 +4728,18 @@ impl Browser {
             let _ = cmd.spawn();
         }
         self.restarting = true;
-        self.close_contents();
+        // окна прячем сразу: до выхода ждём движок (до 4 с, потом в `win.rs` ещё его сторожей),
+        // и пустое окно висело на экране «Не отвечает» (0.1.9 → 0.2.0, 2026-12-11). Страницы
+        // закрываем во всех окнах — иначе движок жив, пока открыты вкладки других окон
+        let windows: Vec<HWND> = std::iter::once(self.window)
+            .chain(self.parked.iter().map(|w| w.window))
+            .collect();
+        self.each_window(|b| b.close_contents());
+        for window in windows {
+            unsafe {
+                let _ = ShowWindow(window, windows::Win32::UI::WindowsAndMessaging::SW_HIDE);
+            }
+        }
         self.quit_after_browser();
     }
 

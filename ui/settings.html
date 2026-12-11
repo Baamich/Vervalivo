@@ -176,6 +176,13 @@
   .howto { margin-top: 14px; color: var(--dim); }
   .howto summary { cursor: pointer; color: var(--text); }
   .howto ol { line-height: 1.5; padding-left: 20px; }
+  /* что нового в обновлении: текст релиза с GitHub, своя половина (русская или английская) */
+  #updateNotes { background: var(--sky); border: 1px solid var(--line); border-radius: 8px; padding: 4px 14px 10px; margin: 4px 0 12px; max-height: 360px; overflow-y: auto; user-select: text; line-height: 1.45; }
+  #updateNotes h4 { margin: 12px 0 4px; font-size: 13px; }
+  #updateNotes ul { margin: 0; padding-left: 18px; }
+  #updateNotes li { margin: 3px 0; }
+  #updateNotes p { margin: 8px 0; color: var(--dim); }
+  #updateNotes code { font: 12px Consolas, monospace; }
   .howto pre { background: var(--sky); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; color: var(--text); font: 12px Consolas, monospace; overflow-x: auto; user-select: text; }
   /* тема: шрифт и скругление */
   body, button, input, select, textarea, h1, h2 { font-family: var(--font); }
@@ -300,10 +307,13 @@
   <section id="s-mem" data-g="tabs" data-sub="subMem">
     <h2 data-t="memTitle"></h2>
     <p class="hint" data-t="memHint"></p>
-    <h2 data-t="spacesTitle" style="margin-top:14px"></h2>
-    <div id="spaceList"></div>
+    <div data-os="windows">
+      <h2 data-t="spacesTitle" style="margin-top:14px"></h2>
+      <div id="spaceList"></div>
+    </div>
     <h2 data-t="neverTitle" style="margin-top:14px"></h2>
     <div id="neverList"></div>
+    <div data-os="windows">
     <h2 data-t="uaTitle" style="margin-top:14px"></h2>
     <p class="hint" data-t="uaHint"></p>
     <div class="choices">
@@ -316,17 +326,18 @@
       <button class="choice" data-fps="60" data-t="fps60"></button>
       <button class="choice" data-fps="max" data-t="fpsMax"></button>
     </div>
+    </div>
     <div class="saved" id="saved"></div>
   </section>
 
-  <section id="s-perm" data-g="privacy" data-sub="subPerm">
+  <section id="s-perm" data-os="windows" data-g="privacy" data-sub="subPerm">
     <h2 data-t="permTitle"></h2>
     <p class="hint" data-t="permHint"></p>
     <input id="permFind" class="listFind" data-tp="permFind" autocomplete="off" spellcheck="false">
     <div id="permList"></div>
   </section>
 
-  <section id="s-ext" data-g="ext" data-sub="subExt">
+  <section id="s-ext" data-os="windows" data-g="ext" data-sub="subExt">
     <h2 data-t="extTitle"></h2>
     <p class="hint" data-t="extHint"></p>
     <div id="extList"></div>
@@ -340,7 +351,7 @@
     <div class="saved" id="defaultDone"></div>
   </section>
 
-  <section id="s-import" data-g="move" data-sub="subImport">
+  <section id="s-import" data-os="windows" data-g="move" data-sub="subImport">
     <h2 data-t="importTitle"></h2>
     <p class="hint" data-t="importHint"></p>
     <div class="choices" id="sources"></div>
@@ -355,11 +366,11 @@
       <button class="choice" id="updateCheck" data-t="updateCheck"></button>
       <button class="choice" id="updateApply" data-t="updateApply" hidden></button>
     </div>
-    <pre id="updateNotes" hidden></pre>
-    <p class="hint" data-t="aboutLicense"></p>
+    <div id="updateNotes" hidden></div>
+    <p class="hint" id="aboutLicense" data-t="aboutLicense"></p>
   </section>
 
-  <section id="s-net" data-g="privacy" data-sub="subNet">
+  <section id="s-net" data-os="windows" data-g="privacy" data-sub="subNet">
     <h2 data-t="netTitle"></h2>
     <p class="hint" data-t="netHint"></p>
     <div class="net">
@@ -453,6 +464,8 @@
       upIdle: "Проверяется раз за запуск, само.", upOff: "Сама не проверяется (выключено в «Куда ходит Vervalivo»): нажмите «Проверить».", upChecking: "Проверяется…", upLatest: "Это последняя версия.",
       upReady: "Скачана версия {v}: перезапустится с теми же вкладками.", upError: "Не получилось: {e}",
       upDev: "Сборка разработки не обновляется сама.",
+      upUnix: "На Linux и macOS Vervalivo сам не обновляется: новая версия — на странице релизов GitHub.",
+      aboutLicenseUnix: "Открытый код под лицензией MIT. Страницы показывает движок системы: WebKitGTK на Linux, WKWebView на macOS. Внутри: wry, tao, serde_json (MIT или Apache-2.0), rusqlite (MIT) и SQLite (общественное достояние).",
       subSearch: "Поисковик для адресной строки",
       subLang: "Язык Vervalivo и своих страниц",
       subTz: "Часы на новой вкладке и время в истории",
@@ -616,6 +629,8 @@
       upIdle: "Checked once per launch, on its own.", upOff: "Not checked on its own (turned off in Where Vervalivo connects): press Check.", upChecking: "Checking…", upLatest: "This is the latest version.",
       upReady: "Version {v} is downloaded: restarts with the same tabs.", upError: "Failed: {e}",
       upDev: "A development build does not update itself.",
+      upUnix: "On Linux and macOS Vervalivo does not update itself: new versions are on the GitHub releases page.",
+      aboutLicenseUnix: "Open source under the MIT license. Pages are shown by the system engine: WebKitGTK on Linux, WKWebView on macOS. Inside: wry, tao, serde_json (MIT or Apache-2.0), rusqlite (MIT) and SQLite (public domain).",
       subSearch: "Search engine for the address bar",
       subLang: "Language of Vervalivo and its pages",
       subTz: "New tab clock and history times",
@@ -762,9 +777,37 @@
       importDone: "Imported: {b} bookmarks, {h} history addresses",
     },
   };
+  // Linux и macOS: слова без Windows (`os` — из ответа браузера, на Windows его нет)
+  const WORDS_OS = {
+    ru: {
+      themeAuto: "Как в системе", tzAuto: "Как в системе", langAuto: "Как в системе", dlReset: "Как в системе",
+      tzHint: "Для часов на новой вкладке и времени в истории. Сайты видят пояс системы.",
+      dlWindows: "Папка «Загрузки» системы",
+      memHint: "Вкладка, которую давно не открывали, выгружается и отдаёт память; при открытии загружается снова. Сайты из списка ниже не выгружаются.",
+      defaultHint: "Vervalivo станет браузером по умолчанию: ссылки из других программ откроются в нём.",
+      defaultOk: "Готово",
+      dataHint: "История — только на этом компьютере. Cookie и данные сайтов — тоже: удалить их — выйти из аккаунтов на сайтах.",
+    },
+    en: {
+      themeAuto: "Same as the system", tzAuto: "Same as the system", langAuto: "Same as the system", dlReset: "Same as the system",
+      tzHint: "For the new tab clock and history times. Sites see the system time zone.",
+      dlWindows: "The system Downloads folder",
+      memHint: "A tab you haven't opened for a long time is unloaded and gives its memory back; it loads again when you open it. Sites in the list below are never unloaded.",
+      defaultHint: "Vervalivo becomes the default browser: links from other programs open in it.",
+      defaultOk: "Done",
+      dataHint: "History stays on this computer. So do cookies and site data: deleting them signs you out of sites.",
+    },
+  };
+  const WORDS_MAC = {
+    ru: { defaultHint: "Откроются Системные настройки: в «Рабочий стол и Dock» выберите Vervalivo в списке «Веб-браузер по умолчанию».", defaultOk: "Выберите Vervalivo в открывшихся настройках" },
+    en: { defaultHint: "System Settings opens: under Desktop & Dock pick Vervalivo as the Default web browser.", defaultOk: "Pick Vervalivo in the settings that opened" },
+  };
+  let os = "windows";
   const sys = navigator.language.toLowerCase().startsWith("ru") ? "ru" : "en";
   let lang = sys;
-  const t = (k) => WORDS[lang][k] ?? WORDS.en[k] ?? k;
+  const t = (k) => (os === "macos" ? WORDS_MAC[lang][k] : undefined)
+    ?? (os !== "windows" ? WORDS_OS[lang][k] : undefined)
+    ?? WORDS[lang][k] ?? WORDS.en[k] ?? k;
   const $ = (id) => document.getElementById(id);
   const send = (msg) => window.chrome.webview.postMessage(msg);
   let settings = null;
@@ -949,6 +992,18 @@
     if (msg.spaces) renderSpaces(msg.spaces);
     if (msg.update) renderUpdate(msg);
     if (msg.themes) { themes = msg.themes; renderThemes(); }
+    // Linux и macOS: обновления — только новой версией со страницы релизов
+    if (msg.platform && msg.platform !== "windows") {
+      os = msg.platform;
+      for (const el of document.querySelectorAll("div[data-os=windows]")) el.hidden = true;
+      $("updateCheck").hidden = true;
+      $("updateApply").hidden = true;
+      $("updateNotes").hidden = true;
+      $("aboutVersion").textContent = t("aboutVersion").replace("{v}", msg.version || "");
+      $("updateState").dataset.t = "upUnix";
+      $("aboutLicense").dataset.t = "aboutLicenseUnix";
+      translate();
+    }
     if (msg.settings) {
       const first = !settings;
       settings = msg.settings;
@@ -1001,7 +1056,9 @@
   const ARROW = '<svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>';
   let group = GROUPS.some((g) => g[0] === location.hash.slice(1)) ? location.hash.slice(1) : "main";
   let picked = "";
-  const sectionsOf = (g) => [...document.querySelectorAll("main section")].filter((x) => x.dataset.g === g);
+  // разделы только для Windows (`data-os`) на Linux и macOS не показываем вовсе
+  const here = (sec) => os === "windows" || sec.dataset.os !== "windows";
+  const sectionsOf = (g) => [...document.querySelectorAll("main section")].filter((x) => x.dataset.g === g && here(x));
 
   function renderNav() {
     const q = $("find").value.trim().toLowerCase();
@@ -1009,7 +1066,7 @@
     const out = [];
     for (const [g, name] of GROUPS) {
       const secs = sectionsOf(g).filter(match);
-      if (q && !secs.length) continue;
+      if (!secs.length) continue;
       const box = document.createElement("div");
       box.className = "group" + (q || g === group ? " open" : "");
       const head = document.createElement("button");
@@ -1036,7 +1093,7 @@
     if (!out.length) out.push(Object.assign(document.createElement("div"), { className: "nothing", textContent: t("findNone") }));
     $("groups").replaceChildren(...out);
     // справа: найденное по всем разделам или раздел целиком
-    for (const sec of document.querySelectorAll("main section")) sec.hidden = q ? !match(sec) : sec.dataset.g !== group;
+    for (const sec of document.querySelectorAll("main section")) sec.hidden = !here(sec) || (q ? !match(sec) : sec.dataset.g !== group);
     const info = GROUPS.find((x) => x[0] === group);
     $("groupTitle").textContent = q ? t("findPh") : t(info[1]);
     $("groupHint").textContent = q ? "" : t(info[2]);
@@ -1250,7 +1307,43 @@
     $("updateApply").hidden = u.state !== "ready";
     $("updateCheck").disabled = u.state === "checking";
     $("updateNotes").hidden = !(u.state === "ready" && u.notes);
-    $("updateNotes").textContent = u.notes || "";
+    $("updateNotes").replaceChildren(...releaseNotes(u.notes || ""));
+  }
+
+  // Текст релиза — Markdown на двух языках («---» между ними). Показываем свою половину: заголовки,
+  // списки, **жирный**, `код`, ссылки — их текстом. Только textContent: текст приходит из сети
+  function releaseNotes(text) {
+    const parts = text.replace(/\r/g, "").split(/\n-{3,}[ \t]*\n/);
+    const english = parts.find((p) => /^\s*(<a[^>]*><\/a>)?\s*\*\*English\*\*/i.test(p));
+    const part = lang === "en" && english ? english : parts[0];
+    const out = [];
+    let list = null;
+    const inline = (el, line) => {
+      line = line.replace(/\[([^\]]+)\]\([^)]*\)/g, "$1");
+      for (const piece of line.split(/(\*\*[^*]+\*\*|`[^`]+`)/)) {
+        if (!piece) continue;
+        if (piece.startsWith("**")) el.append(Object.assign(document.createElement("strong"), { textContent: piece.slice(2, -2) }));
+        else if (piece.startsWith("`")) el.append(Object.assign(document.createElement("code"), { textContent: piece.slice(1, -1) }));
+        else el.append(piece);
+      }
+      return el;
+    };
+    for (let line of part.split("\n")) {
+      line = line.replace(/<a[^>]*><\/a>/g, "").trim();
+      // строка выбора языка — не нужна, язык уже выбран
+      if (!line || /^\*\*(Русский|English)\*\*/.test(line)) { list = null; continue; }
+      if (line.startsWith("#")) {
+        out.push(inline(document.createElement("h4"), line.replace(/^#+\s*/, "")));
+        list = null;
+      } else if (/^[-*] /.test(line)) {
+        if (!list) { list = document.createElement("ul"); out.push(list); }
+        list.append(inline(document.createElement("li"), line.slice(2)));
+      } else {
+        out.push(inline(document.createElement("p"), line));
+        list = null;
+      }
+    }
+    return out;
   }
   $("updateCheck").onclick = () => send({ cmd: "updateCheck" });
   $("updateApply").onclick = () => send({ cmd: "updateApply" });

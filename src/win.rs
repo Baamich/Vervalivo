@@ -103,12 +103,26 @@ fn run() -> Result<(), String> {
             DispatchMessageW(&msg);
         }
     }
+    // ниже ждём без цикла сообщений: оставшееся окно (перезапуск после падения движка) Windows
+    // пометила бы «Не отвечает» — прячем все окна этого потока
+    hide_windows();
     // движок закрывается дольше `quit_after_browser` (много вкладок и расширений) — дождаться:
     // его сторож падений переживает его и остался бы висеть. Следующий запуск всё равно ждёт
     // ухода движка (`wait_webview`)
     let gone = single::wait_exit(engine, std::time::Duration::from_secs(8));
     single::reap_crashpad(&profile_dir, gone);
     Ok(())
+}
+
+fn hide_windows() {
+    unsafe extern "system" fn hide(window: HWND, _: LPARAM) -> windows::core::BOOL {
+        let _ = ShowWindow(window, SW_HIDE);
+        true.into()
+    }
+    unsafe {
+        let thread = windows::Win32::System::Threading::GetCurrentThreadId();
+        let _ = EnumThreadWindows(thread, Some(hide), LPARAM(0));
+    }
 }
 
 fn wake() {

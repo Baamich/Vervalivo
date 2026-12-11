@@ -56,6 +56,8 @@ pub enum Msg {
     /// Второй запуск или ссылка от системы.
     Open(Vec<String>),
     Tick,
+    /// Пункт строки меню macOS (его id).
+    Menu(String),
     /// Значок плитки скачан: плитка, адрес, `data:`.
     TileIcon(u32, String, Option<String>),
 }
@@ -220,7 +222,7 @@ fn run() -> Result<(), String> {
     let event_loop = EventLoopBuilder::<Msg>::with_user_event().build();
     let proxy = event_loop.create_proxy();
     #[cfg(target_os = "macos")]
-    mac_menu(is_ru(&settings.lang));
+    mac_menu(is_ru(&settings.lang), proxy.clone());
     {
         let proxy = proxy.clone();
         single::listen(&root, move |urls| {
@@ -358,24 +360,61 @@ fn run() -> Result<(), String> {
     });
 }
 
-/// Строка меню macOS: «Vervalivo» (о программе, скрыть, выйти) и «Правка». Без пунктов правки
-/// WKWebView не понимает Cmd+C/V/X/A — их сочетания приходят только через меню. Живёт до выхода.
+/// Строка меню macOS: «Vervalivo», «Файл», «Правка», «Вид», «История», «Окно» — с сочетаниями
+/// Mac. Cmd-сочетания AppKit отдаёт меню раньше страницы: так клавиши браузера работают везде
+/// (в адресной строке, на сайте), а без пунктов правки WKWebView не понимал бы Cmd+C/V/X/A.
+/// Пункт меню приходит браузеру событием `Msg::Menu`. Меню живёт до выхода.
 #[cfg(target_os = "macos")]
-fn mac_menu(ru: bool) {
-    use muda::{Menu, PredefinedMenuItem, Submenu};
+fn mac_menu(ru: bool, proxy: EventLoopProxy<Msg>) {
+    use muda::accelerator::{Accelerator, Code, Modifiers};
+    use muda::{Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
     let s = |r: &'static str, e: &'static str| if ru { r } else { e };
-    let separator = PredefinedMenuItem::separator();
+    let cmd = Modifiers::META;
+    let item = |id: &str, text: &str, mods: Modifiers, key: Code| {
+        MenuItem::with_id(id, text, true, Some(Accelerator::new(mods, key)))
+    };
     let app = Submenu::with_items(
         "Vervalivo",
         true,
         &[
             &PredefinedMenuItem::about(Some(s("О Vervalivo", "About Vervalivo")), None),
             &PredefinedMenuItem::separator(),
+            &item("settings", s("Настройки…", "Settings…"), cmd, Code::Comma),
+            &PredefinedMenuItem::separator(),
             &PredefinedMenuItem::hide(Some(s("Скрыть Vervalivo", "Hide Vervalivo"))),
             &PredefinedMenuItem::hide_others(Some(s("Скрыть остальные", "Hide Others"))),
             &PredefinedMenuItem::show_all(Some(s("Показать все", "Show All"))),
-            &separator,
+            &PredefinedMenuItem::separator(),
             &PredefinedMenuItem::quit(Some(s("Завершить Vervalivo", "Quit Vervalivo"))),
+        ],
+    );
+    let file = Submenu::with_items(
+        s("Файл", "File"),
+        true,
+        &[
+            &item("newTab", s("Новая вкладка", "New Tab"), cmd, Code::KeyT),
+            &item("newTab2", s("Новая вкладка", "New Tab"), cmd, Code::KeyN),
+            &item(
+                "reopen",
+                s("Открыть закрытую вкладку", "Reopen Closed Tab"),
+                cmd | Modifiers::SHIFT,
+                Code::KeyT,
+            ),
+            &item(
+                "address",
+                s("Открыть адрес…", "Open Location…"),
+                cmd,
+                Code::KeyL,
+            ),
+            &PredefinedMenuItem::separator(),
+            &item(
+                "closeTab",
+                s("Закрыть вкладку", "Close Tab"),
+                cmd,
+                Code::KeyW,
+            ),
+            &PredefinedMenuItem::separator(),
+            &item("print", s("Напечатать…", "Print…"), cmd, Code::KeyP),
         ],
     );
     let edit = Submenu::with_items(
@@ -389,18 +428,155 @@ fn mac_menu(ru: bool) {
             &PredefinedMenuItem::copy(Some(s("Копировать", "Copy"))),
             &PredefinedMenuItem::paste(Some(s("Вставить", "Paste"))),
             &PredefinedMenuItem::select_all(Some(s("Выбрать все", "Select All"))),
+            &PredefinedMenuItem::separator(),
+            &item("find", s("Найти на странице…", "Find…"), cmd, Code::KeyF),
         ],
     );
-    let (Ok(app), Ok(edit)) = (app, edit) else {
+    let view = Submenu::with_items(
+        s("Вид", "View"),
+        true,
+        &[
+            &item(
+                "reload",
+                s("Обновить страницу", "Reload Page"),
+                cmd,
+                Code::KeyR,
+            ),
+            &item(
+                "fullscreen",
+                s("Во весь экран", "Enter Full Screen"),
+                cmd | Modifiers::CONTROL,
+                Code::KeyF,
+            ),
+            &PredefinedMenuItem::separator(),
+            &item(
+                "devtools",
+                s("Инструменты разработчика", "Developer Tools"),
+                cmd | Modifiers::ALT,
+                Code::KeyI,
+            ),
+        ],
+    );
+    let history = Submenu::with_items(
+        s("История", "History"),
+        true,
+        &[
+            &item("back", s("Назад", "Back"), cmd, Code::BracketLeft),
+            &item("forward", s("Вперёд", "Forward"), cmd, Code::BracketRight),
+            &PredefinedMenuItem::separator(),
+            &item(
+                "history",
+                s("Вся история", "Show All History"),
+                cmd,
+                Code::KeyY,
+            ),
+            &item(
+                "bookmark",
+                s("Добавить в закладки", "Bookmark This Page"),
+                cmd,
+                Code::KeyD,
+            ),
+            &item(
+                "bookmarks",
+                s("Закладки", "Bookmarks"),
+                cmd | Modifiers::SHIFT,
+                Code::KeyO,
+            ),
+        ],
+    );
+    let digits = [
+        Code::Digit1,
+        Code::Digit2,
+        Code::Digit3,
+        Code::Digit4,
+        Code::Digit5,
+        Code::Digit6,
+        Code::Digit7,
+        Code::Digit8,
+    ];
+    let tabs: Vec<MenuItem> = digits
+        .iter()
+        .enumerate()
+        .map(|(i, code)| {
+            let text = format!("{} {}", s("Вкладка", "Tab"), i + 1);
+            item(&format!("tab{i}"), &text, cmd, *code)
+        })
+        .collect();
+    let next = item(
+        "nextTab",
+        s("Следующая вкладка", "Show Next Tab"),
+        cmd | Modifiers::SHIFT,
+        Code::BracketRight,
+    );
+    let prev = item(
+        "prevTab",
+        s("Предыдущая вкладка", "Show Previous Tab"),
+        cmd | Modifiers::SHIFT,
+        Code::BracketLeft,
+    );
+    let last = item(
+        "lastTab",
+        s("Последняя вкладка", "Last Tab"),
+        cmd,
+        Code::Digit9,
+    );
+    let separator = PredefinedMenuItem::separator();
+    let minimize = PredefinedMenuItem::minimize(Some(s("Свернуть", "Minimize")));
+    let mut window_items: Vec<&dyn muda::IsMenuItem> = vec![&minimize, &next, &prev, &separator];
+    for tab in &tabs {
+        window_items.push(tab);
+    }
+    window_items.push(&last);
+    let window = Submenu::with_items(s("Окно", "Window"), true, &window_items);
+    let (Ok(app), Ok(file), Ok(edit), Ok(view), Ok(history), Ok(window)) =
+        (app, file, edit, view, history, window)
+    else {
         eprintln!("[vervalivo] меню macOS не собралось");
         return;
     };
     let menu = Menu::new();
-    if menu.append_items(&[&app, &edit]).is_ok() {
+    if menu
+        .append_items(&[&app, &file, &edit, &view, &history, &window])
+        .is_ok()
+    {
         menu.init_for_nsapp();
         // меню нужно до выхода: AppKit держит только слабые ссылки на наши объекты
         std::mem::forget(menu);
     }
+    let proxy = std::sync::Mutex::new(proxy);
+    MenuEvent::set_event_handler(Some(std::sync::Arc::new(move |event: MenuEvent| {
+        if let Ok(proxy) = proxy.lock() {
+            let _ = proxy.send_event(Msg::Menu(event.id.0));
+        }
+    })));
+}
+
+/// Пункт строки меню macOS → действие браузера.
+fn menu_action(id: &str) -> Option<Action> {
+    if let Some(n) = id.strip_prefix("tab").and_then(|n| n.parse::<usize>().ok()) {
+        return Some(Action::Tab(n));
+    }
+    Some(match id {
+        "newTab" | "newTab2" => Action::NewTab,
+        "reopen" => Action::ReopenTab,
+        "address" => Action::FocusAddress,
+        "closeTab" => Action::CloseTab,
+        "print" => Action::Print,
+        "find" => Action::Find,
+        "reload" => Action::Reload,
+        "fullscreen" => Action::Fullscreen,
+        "devtools" => Action::DevTools,
+        "back" => Action::Back,
+        "forward" => Action::Forward,
+        "history" => Action::History,
+        "bookmark" => Action::Bookmark,
+        "bookmarks" => Action::BookmarkPage,
+        "settings" => Action::Settings,
+        "nextTab" => Action::NextTab,
+        "prevTab" => Action::PrevTab,
+        "lastTab" => Action::LastTab,
+        _ => return None,
+    })
 }
 
 /// Ответ на `vervalivo://имя/`: свои страницы и панель из памяти; чужое имя — 404.
@@ -1056,6 +1232,11 @@ impl App {
             }
             Msg::Open(targets) => self.open_links(targets),
             Msg::Tick => self.tick(),
+            Msg::Menu(id) => {
+                if let Some(action) = menu_action(&id) {
+                    self.key(action);
+                }
+            }
             Msg::TileIcon(id, url, icon) => {
                 if let Some(icon) = icon {
                     if self.tiles.set_icon(id, &url, &icon) {
@@ -1860,6 +2041,7 @@ impl App {
                         "engines": engines,
                         "spaces": self.spaces.to_value(),
                         "platform": if MAC { "macos" } else { "linux" },
+                        "version": env!("CARGO_PKG_VERSION"),
                     }),
                 );
             }
@@ -1880,7 +2062,25 @@ impl App {
                     h.clear();
                 }
             }
-            "makeDefault" => make_default(),
+            "makeDefault" => {
+                make_default();
+                reply(self, json!({ "madeDefault": true }));
+            }
+            // выбор поисковика на первой странице: выбрали — страница больше не нужна
+            "closeTab" => self.close_tab(id),
+            // у WebKit одна кнопка на всё: cookie, хранилища сайтов и кэш (общие на все вкладки)
+            "clearData" => {
+                let kind = if msg["kind"] == "cache" {
+                    "cache"
+                } else {
+                    "site"
+                };
+                let ok = self
+                    .tab(id)
+                    .and_then(|t| t.view.as_ref())
+                    .is_some_and(|v| v.clear_all_browsing_data().is_ok());
+                reply(self, json!({ "cleared": kind, "ok": ok }));
+            }
             "themes" => reply(self, json!({ "themes": themes::to_value(&self.themes) })),
             "bookmarks" => {
                 let list: Vec<Value> = self

@@ -1,5 +1,26 @@
 [
   {
+    "version": "0.2.1",
+    "date": "2026-12-11",
+    "items": [
+      {
+        "kind": "fixed",
+        "ru": "«Перезапустить и обновить» больше не оставляет на экране пустое окно «Не отвечает», пока старая версия закрывается.",
+        "en": "Restart and update no longer leaves an empty Not responding window on screen while the old version closes."
+      },
+      {
+        "kind": "improved",
+        "ru": "«Что нового» в обновлении — оформленным текстом и только на языке Vervalivo.",
+        "en": "What's new in an update is shown as formatted text and only in Vervalivo's language."
+      },
+      {
+        "kind": "fixed",
+        "ru": "macOS и Linux: выбор поисковика при первом запуске работает; в настройках нет пунктов только для Windows и слов «как в Windows»; на Mac — строка меню с сочетаниями браузера (Cmd+T, Cmd+W, Cmd+Shift+T, Cmd+L, Cmd+R, Cmd+Shift+[ и ], Cmd+1–9, Cmd+Option+I).",
+        "en": "macOS and Linux: picking a search engine on first start works; settings no longer show Windows-only items or Same as Windows; on the Mac a menu bar with browser shortcuts (Cmd+T, Cmd+W, Cmd+Shift+T, Cmd+L, Cmd+R, Cmd+Shift+[ and ], Cmd+1–9, Cmd+Option+I)."
+      }
+    ]
+  },
+  {
     "version": "0.2.0",
     "date": "2026-12-11",
     "items": [
