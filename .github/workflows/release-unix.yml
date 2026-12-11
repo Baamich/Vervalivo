@@ -7,9 +7,9 @@ name: release-unix
 on:
   push:
     tags: ["v*"]
-    # and when this file changes: a new run without moving a version tag
+    # and when the Linux and macOS code or this file changes: a new run without moving a version tag
     branches: [master]
-    paths: [".github/workflows/release-unix.yml"]
+    paths: [".github/workflows/release-unix.yml", "src/unix/**", "scripts/macos-app.sh", "scripts/linux-install.sh"]
 
 permissions:
   contents: read

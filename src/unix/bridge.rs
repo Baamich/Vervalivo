@@ -188,7 +188,8 @@ mod tests {
     #[test]
     fn panel_page_is_adapted() {
         let page = panel_page("data:,");
-        assert!(page.contains("<html class=\"unix\">"));
+        // на macOS ещё `data-os="macos"`
+        assert!(page.contains("<html class=\"unix\""));
         assert!(page.contains("html.unix #rail"));
         assert!(!page.contains("{{LOGO}}"));
     }
