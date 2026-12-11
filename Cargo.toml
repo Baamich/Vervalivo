@@ -1,6 +1,6 @@
 [package]
 name = "vervalivo"
-version = "0.2.1"
+version = "0.2.2"
 edition = "2021"
 license = "MIT"
 # два exe: браузер и установщик (`src/bin/vervalivo-setup.rs`); `cargo run` — браузер

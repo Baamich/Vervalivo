@@ -44,6 +44,10 @@ fn combos() -> String {
             }
         }
     }
+    // масштаб (Ctrl+= и Ctrl+−) решает сам браузер Linux и macOS, у WebView2 он свой
+    for code in [187, 61, 107, 189, 173, 109] {
+        out.push(format!("\"1,0,0,{code}\""));
+    }
     format!("[{}]", out.join(","))
 }
 

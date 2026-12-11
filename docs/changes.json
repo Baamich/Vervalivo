@@ -1,5 +1,16 @@
 [
   {
+    "version": "0.2.2",
+    "date": "2026-12-11",
+    "items": [
+      {
+        "kind": "improved",
+        "ru": "«Что нового» в карточке обновления — только сами изменения: без отпечатка ключа, списка файлов и инструкции по установке.",
+        "en": "What's new in the update card shows only the changes themselves: no key fingerprint, file list or install instructions."
+      }
+    ]
+  },
+  {
     "version": "0.2.1",
     "date": "2026-12-11",
     "items": [

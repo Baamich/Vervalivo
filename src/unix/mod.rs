@@ -100,6 +100,31 @@ struct Tab {
     /// С какого времени не видна (для выгрузки).
     hidden_since: Option<Instant>,
     opener: Option<u32>,
+    /// Масштаб страницы (1.0 — 100 %); Cmd/Ctrl+= и −, сброс — к настройке по умолчанию.
+    zoom: f64,
+}
+
+/// Ступени масштаба, как у Chrome.
+const ZOOM_STEPS: [f64; 13] = [
+    0.5, 0.67, 0.75, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0,
+];
+
+/// Следующая ступень масштаба вверх (`up`) или вниз.
+fn zoom_step(now: f64, up: bool) -> f64 {
+    if up {
+        ZOOM_STEPS
+            .iter()
+            .copied()
+            .find(|z| *z > now + 0.001)
+            .unwrap_or(3.0)
+    } else {
+        ZOOM_STEPS
+            .iter()
+            .rev()
+            .copied()
+            .find(|z| *z < now - 0.001)
+            .unwrap_or(0.5)
+    }
 }
 
 struct Download {
@@ -442,6 +467,16 @@ fn mac_menu(ru: bool, proxy: EventLoopProxy<Msg>) {
                 cmd,
                 Code::KeyR,
             ),
+            &PredefinedMenuItem::separator(),
+            &item(
+                "zoomReset",
+                s("Исходный размер", "Actual Size"),
+                cmd,
+                Code::Digit0,
+            ),
+            &item("zoomIn", s("Увеличить", "Zoom In"), cmd, Code::Equal),
+            &item("zoomOut", s("Уменьшить", "Zoom Out"), cmd, Code::Minus),
+            &PredefinedMenuItem::separator(),
             &item(
                 "fullscreen",
                 s("Во весь экран", "Enter Full Screen"),
@@ -514,6 +549,31 @@ fn mac_menu(ru: bool, proxy: EventLoopProxy<Msg>) {
         cmd | Modifiers::SHIFT,
         Code::BracketLeft,
     );
+    // те же переходы сочетаниями Chrome на Mac: Ctrl+Tab сам AppKit странице не отдаёт
+    let next_ctrl = item(
+        "nextTab2",
+        s("Следующая вкладка", "Show Next Tab"),
+        Modifiers::CONTROL,
+        Code::Tab,
+    );
+    let prev_ctrl = item(
+        "prevTab2",
+        s("Предыдущая вкладка", "Show Previous Tab"),
+        Modifiers::CONTROL | Modifiers::SHIFT,
+        Code::Tab,
+    );
+    let next_arrow = item(
+        "nextTab3",
+        s("Следующая вкладка", "Show Next Tab"),
+        cmd | Modifiers::ALT,
+        Code::ArrowRight,
+    );
+    let prev_arrow = item(
+        "prevTab3",
+        s("Предыдущая вкладка", "Show Previous Tab"),
+        cmd | Modifiers::ALT,
+        Code::ArrowLeft,
+    );
     let last = item(
         "lastTab",
         s("Последняя вкладка", "Last Tab"),
@@ -522,7 +582,16 @@ fn mac_menu(ru: bool, proxy: EventLoopProxy<Msg>) {
     );
     let separator = PredefinedMenuItem::separator();
     let minimize = PredefinedMenuItem::minimize(Some(s("Свернуть", "Minimize")));
-    let mut window_items: Vec<&dyn muda::IsMenuItem> = vec![&minimize, &next, &prev, &separator];
+    let mut window_items: Vec<&dyn muda::IsMenuItem> = vec![
+        &minimize,
+        &next,
+        &prev,
+        &next_ctrl,
+        &prev_ctrl,
+        &next_arrow,
+        &prev_arrow,
+        &separator,
+    ];
     for tab in &tabs {
         window_items.push(tab);
     }
@@ -572,8 +641,9 @@ fn menu_action(id: &str) -> Option<Action> {
         "bookmark" => Action::Bookmark,
         "bookmarks" => Action::BookmarkPage,
         "settings" => Action::Settings,
-        "nextTab" => Action::NextTab,
-        "prevTab" => Action::PrevTab,
+        "zoomReset" => Action::ZoomReset,
+        "nextTab" | "nextTab2" | "nextTab3" => Action::NextTab,
+        "prevTab" | "prevTab2" | "prevTab3" => Action::PrevTab,
         "lastTab" => Action::LastTab,
         _ => return None,
     })
@@ -967,6 +1037,7 @@ impl App {
             pinned: false,
             hidden_since: None,
             opener: None,
+            zoom: self.settings.zoom_factor(),
         });
         self.panel_dirty = true;
         self.session_dirty = true;
@@ -1030,6 +1101,9 @@ impl App {
         match made {
             Ok(view) => {
                 if let Some(tab) = self.tab_mut(id) {
+                    if (tab.zoom - 1.0).abs() > 0.001 {
+                        let _ = view.zoom(tab.zoom);
+                    }
                     tab.view = Some(view);
                     tab.loading = true;
                 }
@@ -1232,11 +1306,15 @@ impl App {
             }
             Msg::Open(targets) => self.open_links(targets),
             Msg::Tick => self.tick(),
-            Msg::Menu(id) => {
-                if let Some(action) = menu_action(&id) {
-                    self.key(action);
+            Msg::Menu(id) => match id.as_str() {
+                "zoomIn" => self.zoom_by(true),
+                "zoomOut" => self.zoom_by(false),
+                _ => {
+                    if let Some(action) = menu_action(&id) {
+                        self.key(action);
+                    }
                 }
-            }
+            },
             Msg::TileIcon(id, url, icon) => {
                 if let Some(icon) = icon {
                     if self.tiles.set_icon(id, &url, &icon) {
@@ -1273,6 +1351,7 @@ impl App {
                 pinned: false,
                 hidden_since: None,
                 opener: Some(opener),
+                zoom: self.settings.zoom_factor(),
             },
         );
         self.raise_panel();
@@ -1366,6 +1445,14 @@ impl App {
         if key["repeat"].as_bool() == Some(true) && code != 9 {
             return;
         }
+        // масштаб: Ctrl/Cmd и «=» или «−» (коды клавиш у WebKit — 187/61 и 189/173)
+        if mods.ctrl && !mods.alt {
+            match code {
+                187 | 61 | 107 => return self.zoom_by(true),
+                189 | 173 | 109 => return self.zoom_by(false),
+                _ => {}
+            }
+        }
         if let Some(action) = keys::action(code, mods) {
             self.key(action);
         }
@@ -1436,12 +1523,26 @@ impl App {
             Action::Find => self.post_panel(&json!({ "openFind": true })),
             Action::ZoomReset => {
                 let factor = self.settings.zoom_factor();
-                if let Some(view) = self.view() {
-                    let _ = view.zoom(factor);
-                }
+                self.set_zoom(factor);
             }
             _ => {}
         }
+    }
+
+    /// Масштаб открытой вкладки.
+    fn set_zoom(&mut self, factor: f64) {
+        let Some(tab) = self.tab_mut(self.active) else {
+            return;
+        };
+        tab.zoom = factor;
+        if let Some(view) = &tab.view {
+            let _ = view.zoom(factor);
+        }
+    }
+
+    fn zoom_by(&mut self, up: bool) {
+        let now = self.tab(self.active).map_or(1.0, |t| t.zoom);
+        self.set_zoom(zoom_step(now, up));
     }
 
     /// Обновить. Страница ещё ничего не открыла (адрес есть, документа нет) — открыть адрес:
