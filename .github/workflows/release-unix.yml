@@ -7,6 +7,9 @@ name: release-unix
 on:
   push:
     tags: ["v*"]
+    # and when this file changes: a new run without moving a version tag
+    branches: [master]
+    paths: [".github/workflows/release-unix.yml"]
 
 permissions:
   contents: read
@@ -19,10 +22,16 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
-      - name: Clippy and tests
+      - name: Clippy
+        run: cargo clippy --all-targets -- -D warnings
+      - name: Tests
         run: |
-          cargo clippy --all-targets -- -D warnings
-          cargo test
+          set -o pipefail
+          cargo test 2>&1 | tee test.log
+      # job logs need admin rights to read: what failed goes to the run's public annotations
+      - name: Failed tests
+        if: failure()
+        run: grep -E "panicked|FAILED|left:|right:|assertion" test.log | head -20 | while read -r line; do echo "::error::$line"; done
       - name: Vervalivo.app for Apple Silicon and Intel
         run: sh scripts/macos-app.sh --universal
       - uses: actions/upload-artifact@v4
