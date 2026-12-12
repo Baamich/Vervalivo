@@ -1,5 +1,16 @@
 [
   {
+    "version": "0.2.3",
+    "date": "2026-12-12",
+    "items": [
+      {
+        "kind": "fixed",
+        "ru": "Страница больше не пропадает, когда окно Vervalivo целиком закрыто другим окном: захват этого окна в Efirra показывает её дальше.",
+        "en": "A page no longer disappears when another window fully covers the Vervalivo window: capturing it in Efirra keeps showing it."
+      }
+    ]
+  },
+  {
     "version": "0.2.2",
     "date": "2026-12-11",
     "items": [

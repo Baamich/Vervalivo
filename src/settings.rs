@@ -479,10 +479,15 @@ mod tests {
         s.apply(&json!({ "siteChrome": false }));
         assert!(!s.site_chrome);
         // флаг захвата своей вкладки — всегда последним (если движок знает `ScreenCaptureStarting`)
+        // флаг «рисовать и под чужим окном» — всегда первым
+        const ALWAYS: &str = "--disable-features=CalculateNativeWinOcclusion";
         let args = |s: &Settings| {
             let a = crate::browser::browser_arguments(s);
             a.trim_end_matches(crate::browser::CAPTURE_FLAG)
                 .trim_end()
+                .strip_prefix(ALWAYS)
+                .expect("флаг закрытого окна первым")
+                .trim_start()
                 .to_string()
         };
         assert_eq!(args(&s), "--enable-features=ThrottleMainFrameTo60Hz");
@@ -499,7 +504,8 @@ mod tests {
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36"
         );
         s.apply(&json!({ "siteChrome": true }));
-        assert!(crate::browser::browser_arguments(&s).starts_with("--user-agent=\"Mozilla/5.0 "));
+        assert!(crate::browser::browser_arguments(&s)
+            .starts_with(&format!("{ALWAYS} --user-agent=\"Mozilla/5.0 ")));
     }
 
     #[test]

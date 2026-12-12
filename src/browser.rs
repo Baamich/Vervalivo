@@ -7005,7 +7005,9 @@ fn open_folder(dir: &std::path::Path) {
 /// Дополнительные аргументы браузера WebView2. Их же Efirra берёт из реестра (`BrowserArguments`):
 /// другой процесс войдёт в нашу папку профиля, только если параметры совпадают до последнего флага.
 pub fn browser_arguments(settings: &Settings) -> String {
-    let mut args = Vec::new();
+    // окно, целиком закрытое другим (например, Efirra на весь экран), Chromium перестаёт рисовать и через
+    // секунду-две выбрасывает картинку страницы: захват окна в Efirra отдавал пустоту. Рисуем всегда
+    let mut args = vec!["--disable-features=CalculateNativeWinOcclusion".to_string()];
     if settings.fps60 {
         args.push("--enable-features=ThrottleMainFrameTo60Hz".to_string());
     }
