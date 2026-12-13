@@ -6,7 +6,10 @@
 //! - `{"cmd":"tabs"}` — список вкладок в `efirra-tabs.json` папки данных, файл готов до ответа;
 //! - `{"cmd":"tabAudio","tab":…,"url":"…","pipe":"…","ask":false}` — слать звук вкладки в канал
 //!   Efirra (`tab_audio`); ответ 1 — вкладка есть, канал держит Efirra, подключились; 0 — нет;
-//!   2 — человек отказал этому сайту, окно не покажем, пока Efirra не пришлёт `ask: true`.
+//!   2 — человек отказал этому сайту, окно не покажем, пока Efirra не пришлёт `ask: true`;
+//! - `{"cmd":"capture","window":…,"seconds":10}` — Efirra снимает окно Vervalivo `window` (номер
+//!   окна) ещё `seconds` секунд (до 60), 0 — перестала. Пока срок не кончился, страница этого окна
+//!   рисуется и под чужим окном, и свёрнутым. Ответ 1 — окно наше.
 //!
 //! Подробно для Efirra — `docs/EFIRRA.md`.
 
@@ -39,6 +42,8 @@ pub enum Ask {
     Open(Open),
     /// Слать звук вкладки в канал Efirra: канал уже открыт и проверен.
     TabAudio(TabAudio),
+    /// Efirra снимает окно (номер окна) ещё столько секунд; 0 — перестала.
+    Capture(isize, u32),
 }
 
 #[derive(Debug)]
@@ -140,6 +145,14 @@ pub fn handle(text: &str) -> (isize, Option<Ask>) {
                 })),
             )
         }
+        Some("capture") => {
+            let window = v["window"].as_i64().unwrap_or(0) as isize;
+            let seconds = v["seconds"].as_u64().unwrap_or(10).min(60) as u32;
+            if !our_window(window) {
+                return (NO, None);
+            }
+            (YES, Some(Ask::Capture(window, seconds)))
+        }
         Some("tabAudio") => {
             let pipe = v["pipe"].as_str().unwrap_or_default();
             let url = v["url"].as_str().unwrap_or_default();
@@ -194,7 +207,8 @@ pub fn register(root: &Path, class: &str, args: &str) {
         ("BrowserArguments", args.to_string()),
         // что умеем сверх `open` и `tabs`: Efirra показывает «Вкладка Vervalivo…» в микшере
         // `tabAudioGrant` (0.1.9): ответ 2 «нет доступа», поле `ask`, своё окно разрешения
-        ("Features", "tabAudio,tabAudioGrant".to_string()),
+        // `capture` (0.2.4): Efirra говорит, что снимает окно, — его страница не прячется
+        ("Features", "tabAudio,tabAudioGrant,capture".to_string()),
     ];
     for (name, value) in values {
         if let Err(e) = unsafe { crate::default::write(KEY, name, &value) } {
@@ -202,6 +216,24 @@ pub fn register(root: &Path, class: &str, args: &str) {
             return;
         }
     }
+}
+
+/// Параметры движка, с которыми Efirra входит в папку профиля (записала прошлая версия).
+pub fn registered_arguments() -> Option<String> {
+    crate::rename::read_text(KEY, "BrowserArguments")
+}
+
+/// Окно этого процесса Vervalivo (снимать Efirra может только его окна браузера).
+fn our_window(window: isize) -> bool {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::WindowsAndMessaging::{GetWindowThreadProcessId, IsWindow};
+    let window = HWND(window as *mut _);
+    if window.is_invalid() || !unsafe { IsWindow(Some(window)) }.as_bool() {
+        return false;
+    }
+    let mut pid = 0u32;
+    unsafe { GetWindowThreadProcessId(window, Some(&mut pid)) };
+    pid == std::process::id()
 }
 
 /// Вкладка для списка: что видит Efirra.
@@ -212,6 +244,55 @@ pub fn tab_value(id: u32, url: &str, title: &str, space: u32, active: bool, audi
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn capture_only_for_our_windows() {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            CreateWindowExW, DestroyWindow, GetDesktopWindow, WINDOW_EX_STYLE, WS_POPUP,
+        };
+        let ours = unsafe {
+            CreateWindowExW(
+                WINDOW_EX_STYLE::default(),
+                windows::core::w!("STATIC"),
+                windows::core::PCWSTR::null(),
+                WS_POPUP,
+                0,
+                0,
+                10,
+                10,
+                None,
+                None,
+                None,
+                None,
+            )
+            .unwrap()
+        };
+        let cmd = |w: isize, extra: &str| format!(r#"{{"cmd":"capture","window":{w}{extra}}}"#);
+        let (ok, ask) = handle(&cmd(ours.0 as isize, r#","seconds":10"#));
+        assert_eq!(ok, YES);
+        assert!(matches!(ask, Some(Ask::Capture(w, 10)) if w == ours.0 as isize));
+        // срок не больше минуты, без срока — 10 с, 0 — перестала
+        assert!(matches!(
+            handle(&cmd(ours.0 as isize, r#","seconds":9999"#)).1,
+            Some(Ask::Capture(_, 60))
+        ));
+        assert!(matches!(
+            handle(&cmd(ours.0 as isize, "")).1,
+            Some(Ask::Capture(_, 10))
+        ));
+        assert!(matches!(
+            handle(&cmd(ours.0 as isize, r#","seconds":0"#)).1,
+            Some(Ask::Capture(_, 0))
+        ));
+        // чужое окно (рабочий стол) и несуществующее — нет
+        let desktop = unsafe { GetDesktopWindow() };
+        assert_eq!(handle(&cmd(desktop.0 as isize, "")).0, NO);
+        assert_eq!(handle(&cmd(0, "")).0, NO);
+        unsafe {
+            let _ = DestroyWindow(ours);
+        }
+        assert_eq!(handle(&cmd(ours.0 as isize, "")).0, NO);
+    }
 
     #[test]
     fn commands() {

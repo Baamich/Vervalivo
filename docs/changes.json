@@ -1,5 +1,31 @@
 [
   {
+    "version": "0.2.4",
+    "date": "2026-12-13",
+    "items": [
+      {
+        "kind": "fixed",
+        "ru": "После «Перезапустить и обновить» Vervalivo снова открывается: зависшая старая копия больше не мешает новой, а если она не отвечает, Vervalivo предложит её завершить.",
+        "en": "Vervalivo opens again after Restart and update: a stuck old copy no longer blocks the new one, and if it does not respond, Vervalivo offers to end it."
+      },
+      {
+        "kind": "fixed",
+        "ru": "Если папку профиля держит Efirra с параметрами прошлой версии, Vervalivo всё равно открывается, а в остальных случаях говорит, кто её держит.",
+        "en": "If Efirra holds the profile folder with the previous version's settings, Vervalivo still opens; otherwise it says what holds the folder."
+      },
+      {
+        "kind": "fixed",
+        "ru": "Пока Efirra снимает окно Vervalivo, страница в эфире не становится серой или чёрной, даже если окно закрыто другим окном или свёрнуто (нужна новая Efirra).",
+        "en": "While Efirra captures the Vervalivo window, the page on stream no longer turns grey or black, even when the window is covered or minimized (needs a new Efirra)."
+      },
+      {
+        "kind": "new",
+        "ru": "Журнал запуска vervalivo.log в папке данных: почему Vervalivo не открылась или не закрылась. Без адресов и данных о вас.",
+        "en": "Startup log vervalivo.log in the data folder: why Vervalivo did not open or close. No addresses or data about you."
+      }
+    ]
+  },
+  {
     "version": "0.2.3",
     "date": "2026-12-12",
     "items": [

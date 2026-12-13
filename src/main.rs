@@ -37,6 +37,8 @@ mod extwin;
 #[cfg(windows)]
 mod import;
 #[cfg(windows)]
+mod journal;
+#[cfg(windows)]
 mod menu;
 #[cfg(windows)]
 mod mixer;

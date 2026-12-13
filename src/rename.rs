@@ -110,9 +110,10 @@ fn key_exists(path: &str) -> bool {
     ok
 }
 
-fn read_text(path: &str, name: &str) -> Option<String> {
+/// Строка из HKCU (до 1024 знаков), или `None`.
+pub fn read_text(path: &str, name: &str) -> Option<String> {
     let (key, name) = (HSTRING::from(path), HSTRING::from(name));
-    let mut buf = [0u16; 260];
+    let mut buf = [0u16; 1024];
     let mut size = (buf.len() * 2) as u32;
     unsafe {
         RegGetValueW(

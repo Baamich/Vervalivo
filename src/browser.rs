@@ -31,7 +31,7 @@ use webview2_com::{
 };
 use windows::core::{Interface, Result as WinResult, BOOL, HSTRING, PCWSTR, PWSTR};
 use windows::Win32::Foundation::POINT;
-use windows::Win32::Foundation::{E_POINTER, HWND, LPARAM, RECT, WPARAM};
+use windows::Win32::Foundation::{E_FAIL, E_POINTER, HWND, LPARAM, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     ClientToScreen, CombineRgn, CreateRectRgn, CreateRoundRectRgn, DeleteObject, ScreenToClient,
     SetWindowRgn, RGN_OR,
@@ -101,6 +101,8 @@ pub const SIDE_TIMER: usize = 4;
 pub const ADOPT_TIMER: usize = 2;
 /// Повторить проверку перекрытого окна (`cover.rs`) после смены активного окна.
 pub const COVER_TIMER: usize = 7;
+/// Раз в секунду, пока Efirra снимает окно: не кончился ли срок, который она назвала.
+pub const CAPTURE_TIMER: usize = 12;
 /// Сколько процентов памяти Windows занято, когда уснувшие вкладки выгружаются сразу.
 const TIGHT_MEMORY: u32 = 85;
 
@@ -299,6 +301,10 @@ pub enum Event {
     CoverCheck,
     /// Efirra просит открыть адрес: вкладка не засыпает никогда.
     EfirraOpen(crate::efirra::Open),
+    /// Efirra снимает окно (номер окна) ещё столько секунд; 0 — перестала.
+    EfirraCapture(isize, u32),
+    /// Проверить, не кончился ли срок съёмки окон.
+    CaptureCheck,
     /// Efirra просит звук вкладки в свой канал (`tab_audio`): канал уже открыт и проверен.
     EfirraAudio(crate::efirra::TabAudio),
     /// Страница вкладки просит снимать экран или вкладку (`getDisplayMedia`).
@@ -501,6 +507,9 @@ pub struct Browser {
     parked: Vec<WinState>,
     /// Окна, целиком закрытые чужим активным окном: их страницы не рисуются, как в свёрнутых.
     covered: Vec<isize>,
+    /// Окна, которые снимает Efirra, и до какого времени: их страницы рисуются и закрытыми, и
+    /// свёрнутыми — иначе в эфире серый или чёрный экран.
+    captured: Vec<(isize, Instant)>,
     /// Последнее активное окно: туда ссылки из других программ.
     last_active: HWND,
     /// Открыть вкладку, не трогая фокус.
@@ -792,13 +801,13 @@ impl Browser {
         window: HWND,
         host: HWND,
         queue: Rc<Queue>,
-        data_dir: &str,
+        // окружение и страница панели (их создаёт запуск, `win.rs`)
+        (env, panel): (ICoreWebView2Environment, ICoreWebView2Controller),
         session_dir: PathBuf,
         restore: Session,
         start: Vec<String>,
     ) -> Result<Self, String> {
-        let env = create_environment(data_dir, &browser_arguments(&Settings::load(&session_dir)))?;
-        let (chrome, chrome_view) = make_panel(&env, window, &queue)?;
+        let (chrome, chrome_view) = setup_panel(panel, window, &queue)?;
         // скачанные в прошлый раз обновления — на место, потом ставим
         let updated = crate::store::apply_updates(&session_dir.join("Extensions"));
         crate::extensions::load(
@@ -859,6 +868,7 @@ impl Browser {
             host,
             parked: Vec::new(),
             covered: Vec::new(),
+            captured: Vec::new(),
             last_active: window,
             hold_focus: false,
             private: false,
@@ -1994,6 +2004,8 @@ impl Browser {
             return;
         }
         self.restarting = true;
+        crate::journal::line("движок WebView2 упал целиком: перезапуск");
+        crate::win::exit_deadline();
         self.save_session();
         let again = std::env::args().any(|a| a == "--restarted")
             && self.started.elapsed() < Duration::from_secs(60);
@@ -2029,7 +2041,8 @@ impl Browser {
         self.covered.retain(|w| alive.contains(w));
         self.each_window(|b| {
             let key = b.window.0 as isize;
-            let covered = crate::cover::covers(front, b.window);
+            // окно снимают (Efirra): страница нужна и под чужим окном
+            let covered = crate::cover::covers(front, b.window) && !b.is_captured(b.window);
             if covered == b.covered.contains(&key) || (covered && !hide) {
                 return;
             }
@@ -2047,13 +2060,78 @@ impl Browser {
         });
     }
 
+    /// Снимает ли Efirra окно `window` сейчас.
+    fn is_captured(&self, window: HWND) -> bool {
+        let now = Instant::now();
+        self.captured
+            .iter()
+            .any(|(w, until)| *w == window.0 as isize && *until > now)
+    }
+
+    /// Efirra снимает окно ещё `seconds` секунд (повторяет, пока снимает) или перестала (0).
+    /// Пока снимает, страница окна рисуется и закрытой чужим окном, и свёрнутой.
+    fn efirra_capture(&mut self, window: isize, seconds: u32) {
+        let was = self.is_captured(HWND(window as *mut _));
+        self.captured.retain(|(w, _)| *w != window);
+        if seconds == 0 {
+            self.captured.push((window, Instant::now()));
+            self.capture_check();
+            return;
+        }
+        let until = Instant::now() + Duration::from_secs(u64::from(seconds.min(60)));
+        self.captured.push((window, until));
+        unsafe {
+            let _ = SetTimer(Some(self.host), CAPTURE_TIMER, 1000, None);
+        }
+        if was {
+            return;
+        }
+        crate::journal::line(&format!("Efirra снимает окно {window:#x}"));
+        // окно уже спрятано (закрыто или свёрнуто): показать страницу снова
+        self.covered.retain(|w| *w != window);
+        self.each_window(|b| {
+            if b.window.0 as isize == window {
+                b.set_visible(true);
+                b.repaint();
+            }
+        });
+    }
+
+    /// Срок съёмки кончился (Efirra перестала или закрылась): окно снова прячется, если оно
+    /// закрыто чужим окном или свёрнуто.
+    fn capture_check(&mut self) {
+        let now = Instant::now();
+        let ended: Vec<isize> = self
+            .captured
+            .iter()
+            .filter(|(_, until)| *until <= now)
+            .map(|(w, _)| *w)
+            .collect();
+        self.captured.retain(|(_, until)| *until > now);
+        if self.captured.is_empty() {
+            unsafe {
+                let _ = KillTimer(Some(self.host), CAPTURE_TIMER);
+            }
+        }
+        if ended.is_empty() {
+            return;
+        }
+        crate::journal::line(&format!("Efirra больше не снимает окна {ended:x?}"));
+        self.each_window(|b| {
+            if ended.contains(&(b.window.0 as isize)) && unsafe { IsIconic(b.window).as_bool() } {
+                b.set_visible(false);
+            }
+        });
+        self.check_covered(true);
+    }
+
     /// Окно поменяло размер или свернулось.
     pub fn window_resized(&mut self, window: HWND, minimized: bool) {
         if !self.focus_window(window) {
             return;
         }
         let covered = self.covered.contains(&(window.0 as isize));
-        self.set_visible(!minimized && !covered);
+        self.set_visible((!minimized && !covered) || self.is_captured(window));
         if !minimized {
             let (client, dpi) = client_and_dpi(window);
             self.resize(client, dpi);
@@ -2361,6 +2439,8 @@ impl Browser {
                 }
             }
             Event::CoverCheck => self.check_covered(true),
+            Event::EfirraCapture(window, seconds) => self.efirra_capture(window, seconds),
+            Event::CaptureCheck => self.capture_check(),
             Event::PageText(tab, json) => self.translate_texts(tab, &json),
             Event::PageTranslated((tab, result)) => match result {
                 Ok(list) => {
@@ -4728,16 +4808,18 @@ impl Browser {
             let _ = cmd.spawn();
         }
         self.restarting = true;
-        // окна прячем сразу: до выхода ждём движок (до 4 с, потом в `win.rs` ещё его сторожей),
-        // и пустое окно висело на экране «Не отвечает» (0.1.9 → 0.2.0, 2026-12-11). Страницы
-        // закрываем во всех окнах — иначе движок жив, пока открыты вкладки других окон
+        // окна убираем сразу: до выхода ждём движок (до 4 с, потом в `win.rs` ещё его сторожей),
+        // и пустое окно висело на экране «Не отвечает» (0.1.9 → 0.2.0, 2026-12-11). Не прячем, а
+        // закрываем: спрятанное окно находит новый exe и отдаёт адреса ему, умирающему, — и сам
+        // выходит; так 0.2.3 после обновления не открывалась (2026-12-12). Страницы закрываем во
+        // всех окнах — иначе движок жив, пока открыты вкладки других окон
         let windows: Vec<HWND> = std::iter::once(self.window)
             .chain(self.parked.iter().map(|w| w.window))
             .collect();
         self.each_window(|b| b.close_contents());
         for window in windows {
             unsafe {
-                let _ = ShowWindow(window, windows::Win32::UI::WindowsAndMessaging::SW_HIDE);
+                let _ = DestroyWindow(window);
             }
         }
         self.quit_after_browser();
@@ -4748,6 +4830,7 @@ impl Browser {
     /// повиснут без загрузки (так было после перезапуска 01.12). Мьютекс одного экземпляра
     /// держим до выхода: следующий запуск ждёт его, а окон, куда отдать адреса, уже нет.
     fn quit_after_browser(&self) {
+        crate::win::exit_deadline();
         unsafe {
             let _ = DestroyWindow(self.host);
             let mut token = 0i64;
@@ -6487,14 +6570,7 @@ impl Browser {
 
     /// Подписи контекстного меню — на языке интерфейса, поиск — поисковиком из настроек.
     fn update_menu_words(&self) {
-        let ru = match self.settings.lang.as_str() {
-            "ru" => true,
-            "en" => false,
-            // как в Windows: основной язык интерфейса русский (LANG_RUSSIAN)
-            _ => unsafe {
-                windows::Win32::Globalization::GetUserDefaultUILanguage() & 0x3ff == 0x19
-            },
-        };
+        let ru = russian(&self.settings.lang);
         let engine = self.settings.engine_name();
         let mut words = self.menu_words.borrow_mut();
         words.ru = ru;
@@ -7054,7 +7130,30 @@ fn webview2_major() -> Option<String> {
     (!major.is_empty() && major.chars().all(|c| c.is_ascii_digit())).then_some(major)
 }
 
-fn create_environment(data_dir: &str, args: &str) -> Result<ICoreWebView2Environment, String> {
+/// Папку профиля уже держит движок WebView2 с другими параметрами (старая копия Vervalivo,
+/// Efirra с параметрами прошлой версии). Движок своего процесса — `ERROR_INVALID_STATE` на первой
+/// странице, чужого — `ERROR_BUSY` (проверено 2026-12-13).
+pub fn folder_busy(e: &windows::core::Error) -> bool {
+    const INVALID_STATE: u32 = 0x8007_139F;
+    const BUSY: u32 = 0x8007_00AA;
+    matches!(e.code().0 as u32, INVALID_STATE | BUSY)
+}
+
+/// Язык окон Vervalivo — русский? `lang` из настроек: "ru", "en" или "auto" (как в Windows).
+pub fn russian(lang: &str) -> bool {
+    match lang {
+        "ru" => true,
+        "en" => false,
+        // основной язык интерфейса Windows русский (LANG_RUSSIAN)
+        _ => unsafe { windows::Win32::Globalization::GetUserDefaultUILanguage() & 0x3ff == 0x19 },
+    }
+}
+
+/// Окружение WebView2 на папке профиля. Ошибка — как её отдал WebView2 (`FOLDER_BUSY` и др.).
+pub fn create_environment(
+    data_dir: &str,
+    args: &str,
+) -> Result<ICoreWebView2Environment, windows::core::Error> {
     let (tx, rx) = channel();
     let options = webview2_com::CoreWebView2EnvironmentOptions::default();
     unsafe {
@@ -7081,10 +7180,12 @@ fn create_environment(data_dir: &str, args: &str) -> Result<ICoreWebView2Environ
             Ok(())
         }),
     )
-    .map_err(|e| format!("WebView2 не запустился: {e:?}"))?;
+    .map_err(|e| match e {
+        webview2_com::Error::WindowsError(e) => e,
+        other => windows::core::Error::new(E_FAIL, format!("{other:?}")),
+    })?;
     rx.recv()
-        .map_err(|_| "WebView2 не ответил".to_string())?
-        .map_err(|e| format!("WebView2 не запустился: {e}"))
+        .map_err(|_| windows::core::Error::new(E_FAIL, "WebView2 не ответил"))?
 }
 
 /// Только при запуске, до цикла сообщений: ждёт во вложенном цикле.
@@ -7094,7 +7195,15 @@ fn make_panel(
     window: HWND,
     queue: &Rc<Queue>,
 ) -> Result<(ICoreWebView2Controller, ICoreWebView2), String> {
-    let chrome = create_controller_blocking(env, window)?;
+    setup_panel(create_controller_blocking(env, window)?, window, queue)
+}
+
+/// Настроить панель в уже созданной странице (первое окно: её создаёт запуск, `win.rs`).
+pub fn setup_panel(
+    chrome: ICoreWebView2Controller,
+    window: HWND,
+    queue: &Rc<Queue>,
+) -> Result<(ICoreWebView2Controller, ICoreWebView2), String> {
     let fail = |what: &str, e: windows::core::Error| format!("{what}: {e}");
     let view = unsafe {
         if let Ok(c2) = chrome.cast::<ICoreWebView2Controller2>() {
@@ -7129,6 +7238,15 @@ fn create_controller_blocking(
     environment: &ICoreWebView2Environment,
     window: HWND,
 ) -> Result<ICoreWebView2Controller, String> {
+    create_controller(environment, window).map_err(|e| format!("окно WebView2 не создалось: {e}"))
+}
+
+/// Страница WebView2 в окне. Ошибка — как её отдал WebView2: `FOLDER_BUSY`, если папку профиля
+/// держит движок с другими параметрами (окружение при этом создаётся без ошибки).
+pub fn create_controller(
+    environment: &ICoreWebView2Environment,
+    window: HWND,
+) -> Result<ICoreWebView2Controller, windows::core::Error> {
     let environment = environment.clone();
     let (tx, rx) = channel();
     CreateCoreWebView2ControllerCompletedHandler::wait_for_async_operation(
@@ -7143,10 +7261,12 @@ fn create_controller_blocking(
             Ok(())
         }),
     )
-    .map_err(|e| format!("окно WebView2 не создалось: {e:?}"))?;
+    .map_err(|e| match e {
+        webview2_com::Error::WindowsError(e) => e,
+        other => windows::core::Error::new(E_FAIL, format!("{other:?}")),
+    })?;
     rx.recv()
-        .map_err(|_| "WebView2 не ответил".to_string())?
-        .map_err(|e| format!("окно WebView2 не создалось: {e}"))
+        .map_err(|_| windows::core::Error::new(E_FAIL, "WebView2 не ответил"))?
 }
 
 /// Панель — наша страница: никуда не уходит, меню и масштаб браузера ей не нужны.
@@ -7884,7 +8004,65 @@ unsafe fn source(view: &ICoreWebView2) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::extension_window;
+    use super::*;
+
+    /// Невидимое окно (не показывается) для страницы в тестах.
+    fn hidden_window() -> HWND {
+        use windows::Win32::UI::WindowsAndMessaging::{CreateWindowExW, WINDOW_EX_STYLE, WS_POPUP};
+        unsafe {
+            CreateWindowExW(
+                WINDOW_EX_STYLE::default(),
+                windows::core::w!("STATIC"),
+                PCWSTR::null(),
+                WS_POPUP,
+                0,
+                0,
+                100,
+                100,
+                None,
+                None,
+                None,
+                None,
+            )
+            .unwrap()
+        }
+    }
+
+    /// Настоящий WebView2, окна не показываются: папку держит движок с другими параметрами —
+    /// WebView2 отвечает `FOLDER_BUSY`, а мы видим, кто держит. Нужен установленный WebView2.
+    #[test]
+    #[ignore]
+    fn other_arguments_in_the_same_profile() {
+        unsafe {
+            let _ = windows::Win32::System::Com::CoInitializeEx(
+                None,
+                windows::Win32::System::Com::COINIT_APARTMENTTHREADED,
+            );
+        }
+        let dir = std::env::temp_dir().join(format!("vervalivo-busy-{}", std::process::id()));
+        let data = dir.to_string_lossy().into_owned();
+        let first = create_environment(&data, "--enable-features=ThrottleMainFrameTo60Hz")
+            .expect("первое окружение");
+        // движок запускается с первой страницей
+        let page = create_controller_blocking(&first, hidden_window()).expect("страница");
+        // окружение с другими параметрами создаётся, а страница в нём — уже нет
+        let other = create_environment(
+            &data,
+            "--disable-features=CalculateNativeWinOcclusion --enable-features=ThrottleMainFrameTo60Hz",
+        )
+        .expect("второе окружение");
+        let busy = create_controller(&other, hidden_window())
+            .expect_err("с другими параметрами WebView2 в папку не пускает");
+        assert!(folder_busy(&busy), "{busy}");
+        let engines = crate::single::profile_engines(&dir);
+        assert!(
+            engines.iter().any(|e| e.parent == std::process::id()),
+            "{engines:?}"
+        );
+        unsafe {
+            let _ = page.Close();
+        }
+    }
 
     #[test]
     fn only_extension_windows_are_taken_as_tabs() {

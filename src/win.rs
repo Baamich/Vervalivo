@@ -5,7 +5,12 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use crate::browser::{self, Browser, Event, Queue, WM_DRAIN};
-use crate::{cover, efirra, mixer, profiles, rename, session, settings, single, update, winauth};
+use crate::{
+    cover, efirra, journal, mixer, profiles, rename, session, settings, single, update, winauth,
+};
+use webview2_com::Microsoft::Web::WebView2::Win32::{
+    ICoreWebView2Controller, ICoreWebView2Environment,
+};
 use windows::core::{w, HSTRING, PCWSTR};
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{CreateSolidBrush, MonitorFromRect, MONITOR_DEFAULTTONULL};
@@ -34,6 +39,9 @@ pub fn main() {
     }
     if let Err(e) = run() {
         eprintln!("[vervalivo] {e}");
+        journal::line(&format!("не запустилась: {e}"));
+        // пустое окно под сообщением не нужно
+        destroy_windows();
         let text = format!("Vervalivo не запустилась / Vervalivo failed to start\n\n{e}");
         unsafe {
             MessageBoxW(None, &HSTRING::from(text), w!("Vervalivo"), MB_ICONERROR);
@@ -52,17 +60,58 @@ fn run() -> Result<(), String> {
     let profile = profiles::from_args(std::env::args().skip(1));
     let root = profiles::root(&base, profile.as_deref());
     let targets = single::targets(std::env::args().skip(1));
-    if std::env::args().any(|a| a == "--restarted") {
+    let _ = std::fs::create_dir_all(&root);
+    journal::init(&root);
+    let restarted = std::env::args().any(|a| a == "--restarted");
+    journal::line(&format!(
+        "запуск {}{}",
+        env!("CARGO_PKG_VERSION"),
+        if restarted {
+            ", перезапуск"
+        } else {
+            ""
+        }
+    ));
+    let settings = settings::Settings::load(&root);
+    let ru = browser::russian(&settings.lang);
+    if restarted {
         single::wait_free(&root);
     }
-    if single::forward(&root, &targets) {
-        return Ok(());
+    match single::forward(&root, &targets) {
+        single::Forward::Sent => {
+            journal::line("адреса отданы открытой копии");
+            return Ok(());
+        }
+        single::Forward::Alone => {}
+        single::Forward::Hung(pid) => {
+            journal::line(&format!("открытая копия (процесс {pid}) не отвечает"));
+            let text = if ru {
+                format!(
+                    "Vervalivo уже открыта (процесс {pid}), но не отвечает.\n\n\
+                     Завершить её и открыть Vervalivo заново?"
+                )
+            } else {
+                format!(
+                    "Vervalivo is already open (process {pid}) but is not responding.\n\n\
+                     End it and open Vervalivo again?"
+                )
+            };
+            if !ask(&text) {
+                return Ok(());
+            }
+            let gone = single::end(pid);
+            journal::line(&format!("копия {pid} завершена по просьбе: {gone}"));
+            single::take(&root);
+        }
     }
     // мы единственный экземпляр, но WebView2 прошлого запуска может ещё закрываться
     let profile_dir = root.join("Profile");
     let free = single::wait_webview(&profile_dir);
+    if !free {
+        journal::line("папку профиля 9 с держит другой процесс WebView2");
+    }
     single::reap_crashpad(&profile_dir, free);
-    let data_dir = root.join("Profile").to_string_lossy().into_owned();
+    let main_profile = profile.is_none() && std::env::var("VERVALIVO_HOME").is_err();
     let restore = session::load(&root).unwrap_or_default();
     session::backup(&root, &restore);
     let class = single::class_name(&root);
@@ -70,21 +119,32 @@ fn run() -> Result<(), String> {
     // Efirra находит основной профиль Vervalivo по реестру
     efirra::set_root(&root);
     update::cleanup(&root);
-    if profile.is_none() && std::env::var("VERVALIVO_HOME").is_err() {
+    if main_profile {
         rename::registration();
-        let args = browser::browser_arguments(&settings::Settings::load(&root));
-        efirra::register(&root, &class.to_string(), &args);
     }
     CLASS.with(|c| *c.borrow_mut() = class.clone());
     // невидимое окно приложения: очередь и таймеры живут, пока открыто хоть одно окно
     let host = create_window(&class, true)?;
     let window = create_window(&class, false)?;
     refresh_frame(window);
-    // окно показываем до WebView2: созданный в скрытом окне WebView2 считает страницу скрытой
-    show_window(window, restore.windows.first().and_then(|w| w.window));
+    // очередь — до движка: пока он запускается (вложенный цикл сообщений), окно уже принимает
+    // адреса от следующих запусков
     let queue = Queue::new(host);
     QUEUE.with(|q| *q.borrow_mut() = Some(queue.clone()));
-    let mut browser = Browser::new(window, host, queue, &data_dir, root, restore, targets)?;
+    // окно показываем до WebView2: созданный в скрытом окне WebView2 считает страницу скрытой
+    show_window(window, restore.windows.first().and_then(|w| w.window));
+    let (env, panel, args) = engine(
+        &profile_dir,
+        window,
+        browser::browser_arguments(&settings),
+        main_profile,
+        ru,
+    )?;
+    if main_profile {
+        // параметры, с которыми движок на самом деле запущен: с ними Efirra и войдёт в папку
+        efirra::register(&root, &class.to_string(), &args);
+    }
+    let mut browser = Browser::new(window, host, queue, (env, panel), root, restore, targets)?;
     let engine = browser.engine_pid();
     // Vervalivo в микшере громкости с самого запуска, как у других браузеров
     mixer::start(engine, browser.mixer_volumes());
@@ -103,25 +163,208 @@ fn run() -> Result<(), String> {
             DispatchMessageW(&msg);
         }
     }
+    let quitting = std::time::Instant::now();
+    exit_deadline();
     // ниже ждём без цикла сообщений: оставшееся окно (перезапуск после падения движка) Windows
-    // пометила бы «Не отвечает» — прячем все окна этого потока
-    hide_windows();
+    // пометила бы «Не отвечает», а следующий запуск отдал бы адреса ему — закрываем все окна
+    destroy_windows();
     // движок закрывается дольше `quit_after_browser` (много вкладок и расширений) — дождаться:
     // его сторож падений переживает его и остался бы висеть. Следующий запуск всё равно ждёт
     // ухода движка (`wait_webview`)
     let gone = single::wait_exit(engine, std::time::Duration::from_secs(8));
     single::reap_crashpad(&profile_dir, gone);
-    Ok(())
+    journal::line(&format!(
+        "выход за {} мс, движок {}",
+        quitting.elapsed().as_millis(),
+        if gone {
+            "закрылся"
+        } else {
+            "ещё жив"
+        }
+    ));
+    // сессия уже на диске, история и закладки — SQLite (WAL): выходим сразу, без уборки при
+    // выгрузке библиотек. В ней WebView2, звук и COM отпускают свои объекты, и там процесс может
+    // зависнуть насовсем, держа мьютекс одного экземпляра (обновление 0.2.2 → 0.2.3, 2026-12-12)
+    terminate_self();
 }
 
-fn hide_windows() {
-    unsafe extern "system" fn hide(window: HWND, _: LPARAM) -> windows::core::BOOL {
-        let _ = ShowWindow(window, SW_HIDE);
+/// Выход больше не ждёт: всё нужное уже записано.
+fn terminate_self() -> ! {
+    unsafe {
+        let _ = windows::Win32::System::Threading::TerminateProcess(
+            windows::Win32::System::Threading::GetCurrentProcess(),
+            0,
+        );
+    }
+    std::process::exit(0)
+}
+
+/// Выход начался: если через 20 с процесс ещё жив (обычно выход — до 13 с: 4 с ждём движок в
+/// `quit_after_browser`, 8 с — в `run`), завершаем его сами. Иначе зависшая на выходе копия
+/// держит мьютекс одного экземпляра и папку профиля, и новые запуски в неё упираются.
+pub(crate) fn exit_deadline() {
+    static STARTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if STARTED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
+    let _ = std::thread::Builder::new()
+        .name("exit-deadline".into())
+        .spawn(|| {
+            std::thread::sleep(std::time::Duration::from_secs(20));
+            journal::line("выход завис дольше 20 с: завершаемся сами");
+            terminate_self();
+        });
+}
+
+fn destroy_windows() {
+    unsafe extern "system" fn collect(window: HWND, list: LPARAM) -> windows::core::BOOL {
+        (*(list.0 as *mut Vec<HWND>)).push(window);
         true.into()
     }
+    let mut list: Vec<HWND> = Vec::new();
     unsafe {
         let thread = windows::Win32::System::Threading::GetCurrentThreadId();
-        let _ = EnumThreadWindows(thread, Some(hide), LPARAM(0));
+        let _ = EnumThreadWindows(thread, Some(collect), LPARAM(&mut list as *mut _ as isize));
+        for window in list {
+            let _ = DestroyWindow(window);
+        }
+    }
+}
+
+/// Вопрос «да или нет» до окон браузера (своих страниц ещё нет). `true` — «Да».
+fn ask(text: &str) -> bool {
+    unsafe {
+        MessageBoxW(
+            None,
+            &HSTRING::from(text),
+            w!("Vervalivo"),
+            MB_YESNO | MB_ICONWARNING | MB_SETFOREGROUND,
+        ) == IDYES
+    }
+}
+
+/// Окружение WebView2 и первая страница (панель окна). Папку профиля уже держит движок с другими
+/// параметрами (старая копия, застрявшая на выходе, или Efirra, вошедшая с параметрами прошлой
+/// версии из реестра) — WebView2 не создаёт окружение или первую страницу (`folder_busy`). Тогда
+/// понятное сообщение и причина в журнале, а не молчаливый выход. Возвращает и параметры, с
+/// которыми движок запущен на самом деле.
+fn engine(
+    profile_dir: &Path,
+    window: HWND,
+    args: String,
+    main_profile: bool,
+    ru: bool,
+) -> Result<(ICoreWebView2Environment, ICoreWebView2Controller, String), String> {
+    let data_dir = profile_dir.to_string_lossy().into_owned();
+    let start = |args: &str| -> windows::core::Result<_> {
+        let env = browser::create_environment(&data_dir, args)?;
+        let panel = browser::create_controller(&env, window)?;
+        Ok((env, panel))
+    };
+    let failed = |e: windows::core::Error| format!("WebView2 не запустился: {e}");
+    match start(&args) {
+        Ok((env, panel)) => return Ok((env, panel, args)),
+        Err(e) if !browser::folder_busy(&e) => return Err(failed(e)),
+        Err(_) => {}
+    }
+    let engines = single::profile_engines(profile_dir);
+    journal::line(&format!(
+        "папку профиля держит движок с другими параметрами: {engines:?}; наши: {args}"
+    ));
+    let holder = busy_holder(&engines);
+    match &holder {
+        // Efirra вошла в папку с параметрами из реестра (их записала прошлая версия): входим с
+        // теми же, новые заработают, когда закроются обе программы
+        Holder::Efirra if main_profile => {
+            if let Some(old) = efirra::registered_arguments().filter(|old| *old != args) {
+                match start(&old) {
+                    Ok((env, panel)) => {
+                        journal::line(&format!("вошли с параметрами Efirra: {old}"));
+                        return Ok((env, panel, old));
+                    }
+                    Err(e) => journal::line(&format!("и с параметрами Efirra нет: {e}")),
+                }
+            }
+        }
+        // прошлая копия не закрылась (так было при обновлении 0.2.2 → 0.2.3)
+        Holder::OldCopy(engine) => {
+            let text = if ru {
+                format!(
+                    "Прошлая копия Vervalivo (процесс {}) не закрылась и держит папку профиля.\n\n\
+                     Завершить её и открыть Vervalivo?",
+                    engine.parent
+                )
+            } else {
+                format!(
+                    "A previous copy of Vervalivo (process {}) did not close and holds the \
+                     profile folder.\n\nEnd it and open Vervalivo?",
+                    engine.parent
+                )
+            };
+            if !ask(&text) {
+                return Err(busy_text(ru, &holder));
+            }
+            let gone = single::end(engine.parent) & single::end(engine.pid);
+            single::wait_webview(profile_dir);
+            journal::line(&format!("прошлая копия завершена по просьбе: {gone}"));
+            return start(&args)
+                .map(|(env, panel)| (env, panel, args))
+                .map_err(failed);
+        }
+        _ => {}
+    }
+    Err(busy_text(ru, &holder))
+}
+
+/// Кто держит папку профиля движком с другими параметрами.
+#[derive(Debug, PartialEq)]
+enum Holder {
+    Efirra,
+    OldCopy(single::Engine),
+    Other(String),
+    Unknown,
+}
+
+fn busy_holder(engines: &[single::Engine]) -> Holder {
+    let Some(engine) = engines.first() else {
+        return Holder::Unknown;
+    };
+    let name = engine.parent_name.as_str();
+    if name == crate::tab_audio::APP_EXE {
+        Holder::Efirra
+    } else if name.starts_with("vervalivo") && engine.parent != std::process::id() {
+        Holder::OldCopy(engine.clone())
+    } else if name.is_empty() {
+        Holder::Unknown
+    } else {
+        Holder::Other(name.to_string())
+    }
+}
+
+/// Сообщение «папка профиля занята» на языке Vervalivo.
+fn busy_text(ru: bool, holder: &Holder) -> String {
+    let who = match (holder, ru) {
+        (Holder::Efirra, _) => "Efirra".to_string(),
+        (Holder::OldCopy(e), true) => format!("прошлая копия Vervalivo, процесс {}", e.parent),
+        (Holder::OldCopy(e), false) => {
+            format!("a previous copy of Vervalivo, process {}", e.parent)
+        }
+        (Holder::Other(name), _) => name.clone(),
+        (Holder::Unknown, true) => "другая программа".to_string(),
+        (Holder::Unknown, false) => "another program".to_string(),
+    };
+    if ru {
+        format!(
+            "Папку профиля Vervalivo занимает движок WebView2 с другими настройками ({who}).\n\n\
+             Закройте эту программу и откройте Vervalivo снова. Подробности — в vervalivo.log \
+             в папке данных Vervalivo."
+        )
+    } else {
+        format!(
+            "The Vervalivo profile folder is in use by a WebView2 engine with other settings \
+             ({who}).\n\nClose that program and open Vervalivo again. Details are in \
+             vervalivo.log in the Vervalivo data folder."
+        )
     }
 }
 
@@ -443,6 +686,10 @@ extern "system" fn window_proc(window: HWND, msg: u32, wparam: WPARAM, lparam: L
             push(Event::CoverCheck);
             LRESULT(0)
         }
+        WM_TIMER if wparam.0 == browser::CAPTURE_TIMER => {
+            push(Event::CaptureCheck);
+            LRESULT(0)
+        }
         WM_TIMER if wparam.0 == browser::STUCK_TIMER => {
             unsafe {
                 let _ = KillTimer(Some(window), browser::STUCK_TIMER);
@@ -593,6 +840,9 @@ extern "system" fn window_proc(window: HWND, msg: u32, wparam: WPARAM, lparam: L
                 match ask {
                     Some(efirra::Ask::Open(open)) => push(Event::EfirraOpen(open)),
                     Some(efirra::Ask::TabAudio(audio)) => push(Event::EfirraAudio(audio)),
+                    Some(efirra::Ask::Capture(window, seconds)) => {
+                        push(Event::EfirraCapture(window, seconds))
+                    }
                     None => {}
                 }
                 return LRESULT(answer);
@@ -620,5 +870,37 @@ extern "system" fn window_proc(window: HWND, msg: u32, wparam: WPARAM, lparam: L
             LRESULT(0)
         }
         _ => unsafe { DefWindowProcW(window, msg, wparam, lparam) },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn engine(parent_name: &str, parent: u32) -> single::Engine {
+        single::Engine {
+            pid: 1,
+            parent,
+            parent_name: parent_name.into(),
+        }
+    }
+
+    #[test]
+    fn who_holds_the_profile() {
+        assert_eq!(busy_holder(&[]), Holder::Unknown);
+        assert_eq!(busy_holder(&[engine("efirra.exe", 5)]), Holder::Efirra);
+        let old = engine("vervalivo.exe", 5);
+        assert_eq!(
+            busy_holder(std::slice::from_ref(&old)),
+            Holder::OldCopy(old)
+        );
+        // движок запустили мы сами — не «прошлая копия»
+        assert_eq!(
+            busy_holder(&[engine("vervalivo.exe", std::process::id())]),
+            Holder::Other("vervalivo.exe".into())
+        );
+        assert_eq!(busy_holder(&[engine("", 5)]), Holder::Unknown);
+        assert!(busy_text(true, &Holder::Efirra).contains("(Efirra)"));
+        assert!(busy_text(false, &Holder::Unknown).contains("another program"));
     }
 }
