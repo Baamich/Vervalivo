@@ -9,6 +9,11 @@
         "en": "Bookmarks on the bar can be dragged again. So can folders, and a bookmark can be dropped into a folder or pulled out of it."
       },
       {
+        "kind": "fixed",
+        "ru": "Сайты с проверкой от ботов (например, ggsel) открываются, а не показывают «Страница не открылась».",
+        "en": "Sites with a bot check (such as ggsel) open instead of showing This page didn't load."
+      },
+      {
         "kind": "new",
         "ru": "Если вкладку по ссылке сразу закрыл блокировщик рекламы, Vervalivo скажет об этом и предложит «Открыть всё равно».",
         "en": "If an ad blocker closes a tab right after you click a link, Vervalivo says so and offers Open anyway."

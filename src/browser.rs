@@ -2235,7 +2235,11 @@ impl Browser {
                             _ => status,
                         };
                         tab.last_error = Some((url.clone(), status));
-                        let script = crate::errors::script(status, &url, ru, http);
+                        // сайт ответил — во вкладке его страница, пусть и пустая на вид
+                        if http > 0 {
+                            return;
+                        }
+                        let script = crate::errors::script(status, &url, ru);
                         let _ = page.view.ExecuteScript(
                             &HSTRING::from(script),
                             &ExecuteScriptCompletedHandler::create(Box::new(|_, _| Ok(()))),

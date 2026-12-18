@@ -80,10 +80,9 @@ pub fn shown(status: COREWEBVIEW2_WEB_ERROR_STATUS) -> bool {
     status != COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED
 }
 
-/// Скрипт, который рисует страницу ошибки в пустой документ.
-/// `http` — код ответа сайта (0 — сайт не ответил): у ответа со своей страницей (404 и т. п.)
-/// рисуется страница сайта, своя — только поверх пустого документа.
-pub fn script(status: COREWEBVIEW2_WEB_ERROR_STATUS, url: &str, ru: bool, http: i32) -> String {
+/// Скрипт, который рисует страницу ошибки вместо служебной страницы сбоя Chromium. Только когда
+/// сайт не ответил: у ответа с кодом (404, 401 с проверкой от ботов) своя страница сайта.
+pub fn script(status: COREWEBVIEW2_WEB_ERROR_STATUS, url: &str, ru: bool) -> String {
     let host = url
         .split_once("://")
         .map(|(_, r)| r.split(['/', '?', '#']).next().unwrap_or(r))
@@ -111,8 +110,8 @@ pub fn script(status: COREWEBVIEW2_WEB_ERROR_STATUS, url: &str, ru: bool, http: 
         "text": text.replace("{host}", host),
         "url": url,
         "reload": if ru { "Обновить" } else { "Reload" },
-        "code": if http > 0 { format!("HTTP {http}") } else { format!("WebView2 {}", status.0) },
-        "http": http,
+        "code": format!("WebView2 {}", status.0),
+        "status": status.0,
         "lang": if ru { "ru" } else { "en" },
     });
     format!("({})({data});", PAGE)
@@ -132,10 +131,14 @@ const PAGE: &str = r#"(d) => {
     "<path d='M124 46 A18 18 0 0 1 124 70' class='b'/><path d='M136 36 A32 32 0 0 1 136 80' class='b b2' opacity='.6'/>" +
     "<path d='M148 26 A46 46 0 0 1 148 90' class='b b3' opacity='.3'/></g>" +
     "<path d='M176 40 l14 14 M190 40 l-14 14' stroke='#f2a65a' stroke-width='3' stroke-linecap='round'/></svg>";
-  // сайт ответил своей страницей ошибки (404 Google, GitHub) — она и есть содержимое: не трогаем.
-  // Страница сайта с Trusted Types (Google) не даёт писать строкой: document.open() её стёр бы,
-  // а запись упала бы — оставалась пустая чёрная вкладка (2026-12-11). Такой документ не трогаем
-  if (d.http && document.body && document.body.innerText.trim()) return;
+  // рисуем только вместо служебной страницы сбоя Chromium: у неё непрозрачный источник ("null").
+  // Иначе во вкладке живой сайт: переход оборвали, или пока скрипт дошёл, открылась уже следующая
+  // страница — document.open() стёр бы её и оборвал начатые ею переходы (ggsel, 2026-12-18)
+  if (self.origin !== "null") return;
+  // уже нарисована: через секунду приходит второй сбой «связь оборвана». Он уточняет только
+  // «неизвестно» (0), известную причину («сайт не найден») не подменяет
+  const was = document.documentElement.dataset.vz;
+  if (was && was !== "0") return;
   try { document.createElement("div").innerHTML = ""; } catch (e) { return; }
   document.open();
   document.write("<!doctype html><html><head><meta charset='utf-8'><title></title><style>" +
@@ -152,6 +155,7 @@ const PAGE: &str = r#"(d) => {
     "</style></head><body><main>" + DISH + "<h1></h1><p class='text'></p><div class='url'></div><button></button> <button class='go' hidden></button><div class='code'></div></main></body></html>");
   document.close();
   document.documentElement.lang = d.lang;
+  document.documentElement.dataset.vz = d.status;
   document.title = d.title;
   document.querySelector("h1").textContent = d.title;
   document.querySelector(".text").textContent = d.text;
@@ -179,7 +183,6 @@ mod tests {
             COREWEBVIEW2_WEB_ERROR_STATUS_HOST_NAME_NOT_RESOLVED,
             "https://nope.invalid/a?b",
             true,
-            0,
         );
         assert!(s.contains("nope.invalid не найден"));
         assert!(!shown(COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED));
@@ -188,17 +191,10 @@ mod tests {
             COREWEBVIEW2_WEB_ERROR_STATUS_UNKNOWN,
             "https://x/\"</script><b>",
             false,
-            0,
         );
         assert!(s.contains(r#"\"</script><b>"#));
-        // сайт ответил 404: код ответа в странице, своя рисуется только поверх пустого документа
-        let s = script(
-            COREWEBVIEW2_WEB_ERROR_STATUS_UNKNOWN,
-            "https://x/",
-            true,
-            404,
-        );
-        assert!(s.contains("HTTP 404") && s.contains("d.http && document.body"));
+        // живой сайт не затираем: рисуем только вместо страницы сбоя Chromium
+        assert!(s.contains(r#"if (self.origin !== "null") return;"#));
     }
 
     #[test]
@@ -240,9 +236,9 @@ mod tests {
             COREWEBVIEW2_WEB_ERROR_STATUS(13),
             "https://example.com/"
         ));
-        let local = script(invalid, "https://localhost:8443/", true, 0);
+        let local = script(invalid, "https://localhost:8443/", true);
         assert!(local.contains("Всё равно перейти\"") && local.contains("домашней сети"));
-        let public = script(invalid, "https://example.com/", true, 0);
+        let public = script(invalid, "https://example.com/", true);
         assert!(public.contains("(небезопасно)") && public.contains("украсть"));
     }
 }
