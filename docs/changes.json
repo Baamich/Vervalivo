@@ -1,5 +1,16 @@
 [
   {
+    "version": "0.2.6",
+    "date": "2026-12-18",
+    "items": [
+      {
+        "kind": "improved",
+        "ru": "Если сайт не открылся по неизвестной причине, страница ошибки подсказывает, что его могло заблокировать расширение.",
+        "en": "When a site does not load for an unknown reason, the error page now says an extension may have blocked it."
+      }
+    ]
+  },
+  {
     "version": "0.2.5",
     "date": "2026-12-18",
     "items": [

@@ -29,8 +29,15 @@ fn words(status: COREWEBVIEW2_WEB_ERROR_STATUS, ru: bool) -> (&'static str, &'st
             "Your connection is not private",
             "{host} has an invalid security certificate: someone may be trying to steal your data. Vervalivo does not open such sites.",
         ),
-        (_, true) => ("Страница не открылась", "Не удалось загрузить {host}."),
-        (_, false) => ("This page didn't load", "{host} could not be loaded."),
+        // сюда же попадает запрет расширения (`ERR_BLOCKED_BY_CLIENT`): WebView2 его не называет
+        (_, true) => (
+            "Страница не открылась",
+            "Не удалось загрузить {host}. Если другие сайты открываются, этот могло заблокировать расширение, например блокировщик рекламы: проверьте его настройки.",
+        ),
+        (_, false) => (
+            "This page didn't load",
+            "{host} could not be loaded. If other sites open, an extension such as an ad blocker may have blocked this one: check its settings.",
+        ),
     }
 }
 
