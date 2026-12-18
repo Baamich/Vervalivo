@@ -1716,12 +1716,16 @@ impl App {
                 }
             }
             Some("bookmarkMove") => {
-                if let (Some(url), Some(to)) = (msg["url"].as_str(), msg["index"].as_u64()) {
-                    if let Some(b) = &self.bookmarks {
-                        b.move_to(url, to as usize);
-                    }
-                    self.push_bookmarks();
+                let urls: Vec<&str> = msg["urls"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|u| u.as_str())
+                    .collect();
+                if let Some(b) = &self.bookmarks {
+                    b.place(&urls, msg["before"].as_str(), msg["folder"].as_str());
                 }
+                self.push_bookmarks();
             }
             Some("find") => {
                 let text = msg["text"].as_str().unwrap_or_default().to_string();

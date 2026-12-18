@@ -163,14 +163,22 @@ impl Bookmarks {
             .execute("DELETE FROM bookmarks WHERE url = ?1", [url]);
     }
 
-    /// Поставить закладку на место `index` (с нуля), остальные сдвинуть.
-    pub fn move_to(&self, url: &str, index: usize) {
-        let mut all = self.all();
-        let Some(from) = all.iter().position(|b| b.url == url) else {
-            return;
-        };
-        let b = all.remove(from);
-        all.insert(index.min(all.len()), b);
+    /// Поставить закладки `urls` (одну или всю папку) перед закладкой `before`, без неё — в конец.
+    /// `folder` — положить их в эту папку (пусто — вынуть на панель), `None` — папку не менять.
+    pub fn place(&self, urls: &[&str], before: Option<&str>, folder: Option<&str>) {
+        let (moved, mut all): (Vec<_>, Vec<_>) = self
+            .all()
+            .into_iter()
+            .partition(|b| urls.contains(&b.url.as_str()));
+        let at = before
+            .and_then(|u| all.iter().position(|b| b.url == u))
+            .unwrap_or(all.len());
+        all.splice(at..at, moved);
+        if let Some(folder) = folder {
+            for url in urls {
+                self.set_folder(url, folder);
+            }
+        }
         let Ok(tx) = self.db.unchecked_transaction() else {
             return;
         };
@@ -273,9 +281,29 @@ mod tests {
         assert_eq!(b.search("БЕТ", 5).len(), 1);
         assert_eq!(b.search("%", 5).len(), 0);
 
-        b.move_to("https://c.com/", 0);
-        let urls: Vec<_> = b.all().into_iter().map(|x| x.url).collect();
-        assert_eq!(urls, ["https://c.com/", "https://a.com/", "https://b.com/"]);
+        b.place(&["https://c.com/"], Some("https://a.com/"), None);
+        let order = || b.all().into_iter().map(|x| x.url).collect::<Vec<_>>();
+        assert_eq!(
+            order(),
+            ["https://c.com/", "https://a.com/", "https://b.com/"]
+        );
+        // папка целиком — в конец, порядок внутри прежний; закладка — в папку и обратно
+        b.place(&["https://c.com/", "https://a.com/"], None, Some("Дом"));
+        assert_eq!(
+            order(),
+            ["https://b.com/", "https://c.com/", "https://a.com/"]
+        );
+        assert_eq!(b.all()[1].folder, "Дом");
+        b.place(
+            &["https://a.com/", "https://c.com/"],
+            Some("https://b.com/"),
+            Some(""),
+        );
+        assert_eq!(
+            order(),
+            ["https://c.com/", "https://a.com/", "https://b.com/"]
+        );
+        assert!(b.all().iter().all(|x| x.folder.is_empty()));
 
         assert!(!b.toggle("https://a.com/", ""));
         assert!(!b.contains("https://a.com/"));

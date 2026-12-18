@@ -237,7 +237,7 @@
   .marks::before, .marks::after { content: ""; position: absolute; top: 0; width: 30px; height: 13px; pointer-events: none; }
   .marks::before { left: -30px; background: radial-gradient(30px 13px at 0 100%, transparent 97%, var(--sky-2) 100%); }
   .marks::after { right: -30px; background: radial-gradient(30px 13px at 100% 100%, transparent 97%, var(--sky-2) 100%); }
-  #menu, #tabmenu, #findbar, #ask, #capask, #pwask, #pwpick, #extask, #bmcard, #suggest, #zoomBubble { z-index: 20; }
+  #menu, #tabmenu, #findbar, #ask, #shut, #capask, #pwask, #pwpick, #extask, #bmcard, #suggest, #zoomBubble { z-index: 20; }
   body.private .marks { background: #1d1838; }
   body.private .marks::before { background: radial-gradient(30px 13px at 0 100%, transparent 97%, #1d1838 100%); }
   body.private .marks::after { background: radial-gradient(30px 13px at 100% 100%, transparent 97%, #1d1838 100%); }
@@ -252,7 +252,10 @@
   }
   .mark span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   .mark img { width: 14px; height: 14px; flex: none; object-fit: contain; }
-  .mark.dragging { opacity: .6; }
+  .mark.dragging, #tabmenu .item.dragging { opacity: .6; }
+  .mark.into { background: var(--sky-3); box-shadow: inset 0 0 0 1px var(--dawn); }
+  /* куда встанет закладка: в полосе — черта стоя, в списке папки — лёжа */
+  #markDrop { position: fixed; border-radius: 2px; background: var(--dawn); box-shadow: 0 0 8px var(--dawn); pointer-events: none; z-index: 21; }
   .mark.folder svg { width: 16px; height: 16px; flex: none; color: var(--dim); }
   #tabmenu { max-height: 70vh; overflow-y: auto; }
   #tabmenu .item b {
@@ -319,9 +322,17 @@
   #askClose { position: absolute; right: 8px; top: 8px; width: 24px; height: 24px; }
   #askClose svg { width: 14px; height: 14px; }
   .askButtons { display: flex; justify-content: flex-end; gap: 8px; }
+  /* вкладку по щелчку сразу закрыло расширение */
+  #shut {
+    position: absolute; width: 400px; padding: 14px 16px 12px;
+    background: var(--sky-2); border: 1px solid var(--line); border-radius: 10px;
+  }
+  #shut[hidden] { display: none; }
+  #shutWho { font: 600 14px Bahnschrift, "Segoe UI", sans-serif; overflow-wrap: anywhere; }
+  #shutWhat { color: var(--dim); margin: 6px 0 12px; line-height: 1.4; }
   #askNever { margin-right: auto; color: var(--dim); }
   .askButtons button { height: 30px; padding: 0 14px; border: 1px solid var(--line); border-radius: 8px; font: 13px "Segoe UI", sans-serif; }
-  #askAllow, #pwYes, #extYes, #bmDone, #capYes { border-color: var(--dawn); color: var(--dawn); }
+  #askAllow, #shutOpen, #pwYes, #extYes, #bmDone, #capYes { border-color: var(--dawn); color: var(--dawn); }
   /* своё окно разрешения: звук вкладки для программы, показ экрана сайтом */
   #capask {
     position: absolute; width: 400px; padding: 14px 16px 12px;
@@ -513,6 +524,11 @@
   <label id="capAlwaysRow"><input type="checkbox" id="capAlways"><span id="capAlwaysText"></span></label>
   <div class="askButtons"><button id="capNo"></button><button id="capYes"></button></div>
 </div>
+<div id="shut" hidden>
+  <div id="shutWho"></div>
+  <div id="shutWhat"></div>
+  <div class="askButtons"><button id="shutNo"></button><button id="shutOpen"></button></div>
+</div>
 <div id="ask" hidden>
   <div id="askWho"></div>
   <div id="askWhat"></div>
@@ -697,6 +713,10 @@
       findNext: "Следующее (Enter)",
       findClose: "Закрыть (Esc)",
       unbookmark: "Убрать из закладок (Ctrl+D)",
+      shutWho: "Вкладка {o} сразу закрылась",
+      shutWhat: "Похоже, её закрыло расширение — обычно это блокировщик рекламы.",
+      shutOpen: "Открыть всё равно",
+      shutNo: "Не открывать",
       askWants: "{o} просит доступ",
       askAllow: "Разрешить",
       askDeny: "Запретить",
@@ -879,6 +899,10 @@
       findNext: "Next (Enter)",
       findClose: "Close (Esc)",
       unbookmark: "Remove bookmark (Ctrl+D)",
+      shutWho: "The {o} tab closed right away",
+      shutWhat: "An extension probably closed it, usually an ad blocker.",
+      shutOpen: "Open anyway",
+      shutNo: "Don't open",
       askWants: "{o} asks for access",
       askAllow: "Allow",
       askDeny: "Block",
@@ -1752,7 +1776,7 @@
     if (!suggestEl.hidden) return;
     const top = document.querySelector(".bar").getBoundingClientRect().bottom;
     const base = marksEl.hidden ? top : marksEl.getBoundingClientRect().bottom;
-    const els = [menuEl, findEl, askEl, $("capask"), tabMenuEl, $("extmenu"), pwAskEl, pwPickEl, $("extask"), bmEl, $("zoomBubble")].filter((e) => !e.hidden);
+    const els = [menuEl, findEl, askEl, $("shut"), $("capask"), tabMenuEl, $("extmenu"), pwAskEl, pwPickEl, $("extask"), bmEl, $("zoomBubble")].filter((e) => !e.hidden);
     if (!els.length) { send({ cmd: "panelExtra", px: 0 }); return; }
     let bottom = 0;
     const rects = els.map((e) => {
@@ -1794,6 +1818,26 @@
   $("askDeny").onclick = () => send({ cmd: "permission", allow: false });
   $("askNever").onclick = () => send({ cmd: "permission", allow: false, forever: true });
   $("askClose").onclick = () => send({ cmd: "permission", dismiss: true });
+
+  // ---------- вкладку по щелчку сразу закрыло расширение ----------
+  const shutEl = $("shut");
+  let shutUrl = "", shutTimer = 0;
+  function showShut(s) {
+    clearTimeout(shutTimer);
+    shutUrl = s ? s.url : "";
+    if (!s) { if (!shutEl.hidden) { shutEl.hidden = true; overlays(); } return; }
+    $("shutWho").textContent = t("shutWho").replace("{o}", s.host);
+    $("shutWhat").textContent = t("shutWhat");
+    $("shutOpen").textContent = t("shutOpen");
+    $("shutNo").textContent = t("shutNo");
+    shutEl.hidden = false;
+    shutEl.style.left = Math.max(8, address.getBoundingClientRect().left) + "px";
+    shutEl.style.top = (document.querySelector(".bar").getBoundingClientRect().bottom + 4) + "px";
+    overlays();
+    shutTimer = setTimeout(() => showShut(null), 15000);
+  }
+  $("shutOpen").onclick = () => { send({ cmd: "openTab", url: shutUrl }); showShut(null); };
+  $("shutNo").onclick = () => showShut(null);
 
   // ---------- своё окно разрешения: звук вкладки для программы, показ экрана сайтом ----------
   const capEl = $("capask");
@@ -2089,7 +2133,9 @@
 
   // ---------- закладки ----------
   const marksEl = $("marks");
+  // закладку или папку держат мышью: { el, urls, folder (тянут папку), x, y, moved, drop }
   let markDrag = null;
+  let marksLater = null;
 
   // без значков с сайтов: иначе при каждом запуске все сайты из закладок узнают о нас
   function letter(url) {
@@ -2144,16 +2190,26 @@
     el.addEventListener("pointerdown", (e) => {
       if (e.button !== 0) return;
       e.preventDefault();
-      if (!tabMenuEl.hidden && tabMenuEl.dataset.folder === name) { closeTabMenu(); return; }
-      openFolder(name, items, el);
+      const open = !tabMenuEl.hidden && tabMenuEl.dataset.folder === name;
+      closeTabMenu();
+      holdMark(e, el, items.map((m) => m.url), () => { if (!open) openFolder(name, items, el); }, true);
     });
     return el;
   }
 
   function openFolder(name, items, anchor) {
     tabMenuEl.replaceChildren(...items.map((m) => {
-      const row = menuItem(m.title || m.url, () => send({ go: m.url }));
+      const row = document.createElement("div");
+      row.className = "item";
+      row.append(Object.assign(document.createElement("span"), { textContent: m.title || m.url }));
       row.title = m.url;
+      row.dataset.url = m.url;
+      row.dataset.in = m.folder || "";
+      row.addEventListener("pointerdown", (e) => {
+        if (e.button !== 0) return;
+        e.preventDefault();
+        holdMark(e, row, [m.url], () => { closeTabMenu(); send({ go: m.url }); });
+      });
       const badge = document.createElement("b");
       badge.textContent = letter(m.url);
       row.prepend(badge);
@@ -2181,7 +2237,95 @@
   }
   window.addEventListener("resize", alignMarks);
 
+  // перетаскивание закладок и папок, как у вкладок: элемент остаётся на месте (переставишь его
+  // в DOM — слетит захват мыши), черта показывает, куда он встанет
+  function holdMark(e, el, urls, click, folder = false) {
+    markDrag = { el, urls, click, folder, x: e.clientX, y: e.clientY, moved: false, drop: null };
+    el.setPointerCapture(e.pointerId);
+  }
+
+  // куда встанет закладка под мышью: { before: адрес или null (в конец), folder, into, line }
+  function markTarget(x, y) {
+    const { el, urls, folder } = markDrag;
+    const rest = allMarks.filter((m) => !urls.includes(m.url));
+    // список открытой папки или «»»
+    if (!folder && !tabMenuEl.hidden && tabMenuEl.dataset.folder) {
+      const box = tabMenuEl.getBoundingClientRect();
+      if (x >= box.left && x <= box.right && y >= box.top && y <= box.bottom) {
+        const rows = [...tabMenuEl.children].filter((c) => c !== el && c.dataset.url);
+        if (!rows.length) return null;
+        const row = rows.find((c) => { const r = c.getBoundingClientRect(); return y < r.top + r.height / 2; });
+        const near = row || rows[rows.length - 1];
+        const r = near.getBoundingClientRect();
+        // ниже последней строки — сразу за ней
+        const at = rest.findIndex((m) => m.url === near.dataset.url) + (row ? 0 : 1);
+        return {
+          before: at < rest.length ? rest[at].url : null, folder: near.dataset.in,
+          line: [r.left + 4, (row ? r.top : r.bottom) - 1, r.width - 8, 3],
+        };
+      }
+    }
+    const bar = marksEl.getBoundingClientRect();
+    if (y < bar.top - 10 || y > bar.bottom + 14 || x < bar.left - 30 || x > bar.right + 30) return null;
+    const all = [...marksEl.children].filter((c) => c !== el && !c.classList.contains("more"));
+    const shown = all.filter((c) => !c.hidden);
+    if (!folder) {
+      // на середину папки — внутрь неё
+      const into = shown.find((c) => {
+        const r = c.getBoundingClientRect();
+        return c.dataset.folder && x > r.left + r.width / 4 && x < r.right - r.width / 4;
+      });
+      if (into) return { before: null, folder: into.dataset.folder, into };
+    }
+    const right = shown.find((c) => { const r = c.getBoundingClientRect(); return x < r.left + r.width / 2; });
+    // правее видимых — перед первой из тех, что под «»»
+    const next = right || all.find((c) => c.hidden);
+    const last = shown[shown.length - 1];
+    const left = right ? right.getBoundingClientRect().left - 2 : last ? last.getBoundingClientRect().right : bar.left + 8;
+    const before = !next ? null : next.dataset.url || rest.find((m) => m.folder === next.dataset.folder)?.url || null;
+    return { before, folder: folder ? undefined : "", line: [left - 1, bar.top + 3, 3, bar.height - 6] };
+  }
+
+  function dropMark(cancel) {
+    const d = markDrag;
+    if (!d) return;
+    markDrag = null;
+    d.el.classList.remove("dragging");
+    marksEl.querySelector(".into")?.classList.remove("into");
+    $("markDrop")?.remove();
+    if (!cancel && d.moved && d.drop) {
+      send({ cmd: "bookmarkMove", urls: d.urls, before: d.drop.before, folder: d.drop.folder });
+    }
+    if (d.moved) closeTabMenu();
+    if (marksLater) { const all = marksLater; marksLater = null; renderMarks(all); }
+    return d;
+  }
+
+  window.addEventListener("pointermove", (e) => {
+    const d = markDrag;
+    if (!d) return;
+    if (!(e.buttons & 1)) { dropMark(true); return; }
+    if (!d.moved && Math.abs(e.clientX - d.x) < 6 && Math.abs(e.clientY - d.y) < 6) return;
+    d.moved = true;
+    d.el.classList.add("dragging");
+    d.drop = markTarget(e.clientX, e.clientY);
+    marksEl.querySelector(".into")?.classList.remove("into");
+    d.drop?.into?.classList.add("into");
+    const line = d.drop?.line;
+    if (!line) { $("markDrop")?.remove(); return; }
+    let mark = $("markDrop");
+    if (!mark) { mark = Object.assign(document.createElement("div"), { id: "markDrop" }); document.body.append(mark); }
+    ["left", "top", "width", "height"].forEach((k, i) => { mark.style[k] = line[i] + "px"; });
+  });
+  window.addEventListener("pointerup", (e) => {
+    const d = dropMark(false);
+    if (d && !d.moved) d.click(e);
+  });
+  window.addEventListener("pointercancel", () => dropMark(true));
+
   function renderMarks(all) {
+    // пока закладку держат, полосу не перерисовываем
+    if (markDrag) { marksLater = all; return; }
     allMarks = all;
     alignMarks();
     marksEl.hidden = all.length === 0;
@@ -2221,37 +2365,7 @@
       el.append(name);
       el.addEventListener("pointerdown", (e) => {
         if (e.button !== 0) return;
-        markDrag = { url: m.url, x: e.clientX, moved: false };
-        el.setPointerCapture(e.pointerId);
-      });
-      el.addEventListener("pointermove", (e) => {
-        if (!markDrag || markDrag.url !== m.url) return;
-        if (!markDrag.moved && Math.abs(e.clientX - markDrag.x) < 6) return;
-        markDrag.moved = true;
-        el.classList.add("dragging");
-        const others = [...marksEl.children].filter((c) => c !== el);
-        const before = others.find((c) => {
-          const r = c.getBoundingClientRect();
-          return e.clientX < r.left + r.width / 2;
-        });
-        marksEl.insertBefore(el, before || null);
-      });
-      el.addEventListener("pointerup", (e) => {
-        if (!markDrag || markDrag.url !== m.url) return;
-        if (markDrag.moved) {
-          // место — среди всех закладок: перед первой закладкой того, что справа
-          const next = el.nextElementSibling;
-          const rest = allMarks.filter((x) => x.url !== m.url);
-          const target = next && (next.dataset.url || (rest.find((x) => x.folder === next.dataset.folder) || {}).url);
-          const index = target ? rest.findIndex((x) => x.url === target) : rest.length;
-          send({ cmd: "bookmarkMove", url: m.url, index: index < 0 ? rest.length : index });
-        } else if (e.ctrlKey) {
-          send({ cmd: "openTab", url: m.url, background: true });
-        } else {
-          send({ go: m.url });
-        }
-        markDrag = null;
-        el.classList.remove("dragging");
+        holdMark(e, el, [m.url], (up) => send(up.ctrlKey ? { cmd: "openTab", url: m.url, background: true } : { go: m.url }));
       });
       el.addEventListener("auxclick", (e) => {
         if (e.button === 1) send({ cmd: "openTab", url: m.url, background: true });
@@ -2274,6 +2388,7 @@
     if (msg.focusAddress) { address.focus(); address.select(); }
     if (msg.suggest) onSuggest(msg.suggest);
     if (msg.bookmarks) renderMarks(msg.bookmarks);
+    if (msg.shut) showShut(msg.shut);
     if (msg.extensions) renderExts(msg.extensions);
     if (msg.zoomBubble) showZoom(msg.zoomBubble);
     if (msg.openFind) openFind();

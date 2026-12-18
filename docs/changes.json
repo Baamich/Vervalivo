@@ -1,5 +1,21 @@
 [
   {
+    "version": "0.2.5",
+    "date": "2026-12-18",
+    "items": [
+      {
+        "kind": "fixed",
+        "ru": "Закладки на панели снова перетаскиваются мышью. Папки тоже, а закладку можно бросить в папку или вынести из неё.",
+        "en": "Bookmarks on the bar can be dragged again. So can folders, and a bookmark can be dropped into a folder or pulled out of it."
+      },
+      {
+        "kind": "new",
+        "ru": "Если вкладку по ссылке сразу закрыл блокировщик рекламы, Vervalivo скажет об этом и предложит «Открыть всё равно».",
+        "en": "If an ad blocker closes a tab right after you click a link, Vervalivo says so and offers Open anyway."
+      }
+    ]
+  },
+  {
     "version": "0.2.4",
     "date": "2026-12-13",
     "items": [

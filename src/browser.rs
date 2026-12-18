@@ -385,6 +385,9 @@ struct Tab {
     )>,
     /// Вкладка, из которой открыли эту: при закрытии возвращаемся к ней.
     opener: Option<u32>,
+    /// Адрес ссылки, которую щёлкнул человек, пока её страница не загрузилась: закроется раньше —
+    /// скажем, что вкладку закрыло расширение.
+    clicked: Option<String>,
     /// Следующий переход на `vervalivo://` — наш (адресная строка, новая вкладка), его не режем.
     allow_internal: Rc<Cell<bool>>,
     url: String,
@@ -2191,6 +2194,7 @@ impl Browser {
                 let queue = self.queue.clone();
                 if let Some(tab) = self.tab_mut(id) {
                     tab.loading = false;
+                    tab.clicked = None;
                     if let Some(page) = &tab.page {
                         unsafe {
                             remember_target(&page.view, &queue);
@@ -2249,7 +2253,24 @@ impl Browser {
                     self.apply_fullscreen();
                 }
             }
-            Event::CloseRequested(id) => self.close_tab(id),
+            Event::CloseRequested(id) => {
+                // блокировщик рекламы закрывает вкладку по щелчку до загрузки страницы
+                // (`chrome.tabs.remove`, правила `$popup`) — молча это выглядит поломкой браузера
+                let shut = self
+                    .tab_mut(id)
+                    .and_then(|t| t.clicked.take())
+                    .filter(|_| !self.exts.is_empty());
+                self.close_tab(id);
+                if let Some(url) = shut {
+                    let host = crate::bookmarks::host_of(&url).unwrap_or_default();
+                    let json = serde_json::json!({ "shut": { "url": url, "host": host } });
+                    unsafe {
+                        let _ = self
+                            .chrome_view
+                            .PostWebMessageAsJson(&HSTRING::from(json.to_string()));
+                    }
+                }
+            }
             Event::Crashed(id) => {
                 let active = self.active;
                 if let Some(tab) = self.tab_mut(id) {
@@ -2306,9 +2327,13 @@ impl Browser {
                     }
                     return;
                 }
+                let clicked = url
+                    .clone()
+                    .filter(|u| u.starts_with("http") && unsafe { link_click(&args) });
                 let id = self.open_tab(url, !background, Some((args, deferral)), after);
                 if let Some(tab) = self.tab_mut(id) {
                     tab.opener = Some(opener);
+                    tab.clicked = clicked;
                 }
             }
             Event::Panel(_, json) => self.panel_message(&json),
@@ -2749,6 +2774,7 @@ impl Browser {
             pending: Some(saved.url.clone()),
             new_window: None,
             opener: None,
+            clicked: None,
             allow_internal: Rc::default(),
             url: saved.url,
             title: saved.title,
@@ -2815,6 +2841,7 @@ impl Browser {
             },
             new_window,
             opener: None,
+            clicked: None,
             allow_internal: Rc::default(),
             url: url.unwrap_or_default(),
             title: String::new(),
@@ -4285,12 +4312,16 @@ impl Browser {
                 self.answer_asks(allow, allow || forever);
             }
             Some("bookmarkMove") => {
-                if let (Some(url), Some(to)) = (msg["url"].as_str(), msg["index"].as_u64()) {
-                    if let Some(b) = &self.bookmarks {
-                        b.move_to(url, to as usize);
-                    }
-                    self.push_bookmarks();
+                let urls: Vec<&str> = msg["urls"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|u| u.as_str())
+                    .collect();
+                if let Some(b) = &self.bookmarks {
+                    b.place(&urls, msg["before"].as_str(), msg["folder"].as_str());
                 }
+                self.push_bookmarks();
             }
             Some("openTab") => {
                 if let Some(url) = msg["url"].as_str() {
@@ -7333,6 +7364,18 @@ unsafe fn setup_chrome(view: &ICoreWebView2, queue: &Rc<Queue>, window: HWND) ->
         })),
         &mut token,
     )
+}
+
+/// Новое окно — от щелчка человека по ссылке, а не окно входа со своими размерами
+/// (`window.open(…, "width=…")`): такие закрывают себя сами.
+unsafe fn link_click(args: &ICoreWebView2NewWindowRequestedEventArgs) -> bool {
+    let mut user = BOOL(0);
+    let mut sized = BOOL(0);
+    let _ = args.IsUserInitiated(&mut user);
+    if let Ok(features) = args.WindowFeatures() {
+        let _ = features.HasSize(&mut sized);
+    }
+    user.as_bool() && !sized.as_bool()
 }
 
 /// Запомнить свою цель протокола отладки: чужие окна отличаем от своих по ней.
