@@ -62,6 +62,7 @@ fn run() -> Result<(), String> {
     let targets = single::targets(std::env::args().skip(1));
     let _ = std::fs::create_dir_all(&root);
     journal::init(&root);
+    journal::log_panics();
     let restarted = std::env::args().any(|a| a == "--restarted");
     journal::line(&format!(
         "запуск {}{}",
@@ -182,6 +183,8 @@ fn run() -> Result<(), String> {
             "ещё жив"
         }
     ));
+    // настройки, плитки и прочее, что писалось в фоне, — на диск
+    crate::files::flush();
     // сессия уже на диске, история и закладки — SQLite (WAL): выходим сразу, без уборки при
     // выгрузке библиотек. В ней WebView2, звук и COM отпускают свои объекты, и там процесс может
     // зависнуть насовсем, держа мьютекс одного экземпляра (обновление 0.2.2 → 0.2.3, 2026-12-12)
@@ -604,17 +607,24 @@ fn drain() {
         };
         let Some(app) = app.as_mut() else { return };
         while let Some(event) = queue.pop() {
-            app.handle(event);
+            guarded(|| app.handle(event));
         }
-        app.flush();
+        guarded(|| app.flush());
     });
+}
+
+/// Ошибка в коде на одном событии — не повод терять все окна: место уже в журнале
+/// (`journal::log_panics`), остальные события идут дальше. Без этого паника доходит до оконной
+/// процедуры, и Windows завершает процесс.
+fn guarded(f: impl FnOnce()) {
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));
 }
 
 fn with_app(f: impl FnOnce(&mut Browser)) -> bool {
     let done = APP.with(|a| match a.try_borrow_mut() {
         Ok(mut app) => match app.as_mut() {
             Some(app) => {
-                f(app);
+                guarded(|| f(app));
                 true
             }
             None => false,
@@ -688,6 +698,14 @@ extern "system" fn window_proc(window: HWND, msg: u32, wparam: WPARAM, lparam: L
         }
         WM_TIMER if wparam.0 == browser::CAPTURE_TIMER => {
             push(Event::CaptureCheck);
+            LRESULT(0)
+        }
+        WM_TIMER if wparam.0 == browser::DOWNLOAD_TIMER => {
+            push(Event::DownloadTick);
+            LRESULT(0)
+        }
+        WM_TIMER if wparam.0 == browser::PIP_TIMER => {
+            push(Event::PipStep);
             LRESULT(0)
         }
         WM_TIMER if wparam.0 == browser::STUCK_TIMER => {

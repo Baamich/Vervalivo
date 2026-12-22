@@ -78,11 +78,14 @@ pub fn wait_free(root: &Path) {
 /// подключатся к нему, умирающему: страницы виснут, панель остаётся тёмной, а его процессы
 /// без живого родителя Диспетчер задач показывает отдельно, как «Microsoft Edge WebView2».
 /// Ждём, пока он уйдёт (обычно 1–5 с), но не дольше 9 с: второй запуск ждёт наше окно 10 с.
+/// Движок живой Efirra (она заходит в папку за входами) сам не уйдёт — через 1,5 с входим к нему
+/// (`win::engine` возьмёт её параметры); 19.12.2026 запуск зря ждал все 9 с.
 /// `true` — папку никто не держит.
 pub fn wait_webview(data_dir: &Path) -> bool {
     use std::os::windows::fs::OpenOptionsExt;
     let lock = data_dir.join("EBWebView").join("lockfile");
     let start = Instant::now();
+    let mut asked = false;
     while start.elapsed() < Duration::from_secs(9) {
         // 32 — файл открыт другим процессом, 5 — он уже удаляется при закрытии
         let busy = match std::fs::OpenOptions::new()
@@ -95,6 +98,16 @@ pub fn wait_webview(data_dir: &Path) -> bool {
         };
         if !busy {
             return true;
+        }
+        if !asked && start.elapsed() > Duration::from_millis(1500) {
+            asked = true;
+            let engines = profile_engines(data_dir);
+            if engines
+                .iter()
+                .any(|e| e.parent_name == crate::tab_audio::APP_EXE)
+            {
+                return false;
+            }
         }
         std::thread::sleep(Duration::from_millis(100));
     }

@@ -38,7 +38,9 @@ jobs:
   # Linux: the browser on WebKitGTK (src/unix). Format and licenses are checked once above; here —
   # that it builds, passes clippy and tests. macOS is built with each version tag
   # (release-unix.yml): its runner minutes cost ten times more.
+  # Postponed (owner, 2026-12-22): off until Linux is back; remove the `if` to turn it on.
   unix:
+    if: false
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4

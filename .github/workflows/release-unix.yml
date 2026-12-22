@@ -1,15 +1,14 @@
-# Linux and macOS builds for a release: runs when a version tag (v0.2.0) is pushed. Read-only like
+# Linux and macOS are postponed (owner, 2026-12-22): runs only by hand (Actions - release-unix - Run
+# workflow). To bring it back, restore the triggers: push tags "v*", and branch master for the paths
+# of this file, src/unix/**, scripts/macos-app.sh, scripts/linux-install.sh.
+# Linux and macOS builds for a release. Read-only like
 # ci.yml: the files are workflow artifacts — the owner downloads them from the run page and adds
 # them to the GitHub release by hand (the Windows files are built and signed on the owner's computer,
 # scripts/release.ps1). The macOS app has an ad-hoc signature only (no Apple Developer ID).
 name: release-unix
 
 on:
-  push:
-    tags: ["v*"]
-    # and when the Linux and macOS code or this file changes: a new run without moving a version tag
-    branches: [master]
-    paths: [".github/workflows/release-unix.yml", "src/unix/**", "scripts/macos-app.sh", "scripts/linux-install.sh"]
+  workflow_dispatch:
 
 permissions:
   contents: read

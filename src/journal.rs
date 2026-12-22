@@ -20,6 +20,21 @@ pub fn init(root: &Path) {
     let _ = PATH.set(path);
 }
 
+/// Паника — в журнал: только место в коде, без текста (в нём бывают куски адресов и заголовков).
+pub fn log_panics() {
+    std::panic::set_hook(Box::new(|info| {
+        if let Some(at) = info.location() {
+            line(&format!(
+                "паника: {}:{}:{}",
+                at.file(),
+                at.line(),
+                at.column()
+            ));
+        }
+        eprintln!("[vervalivo] {info}");
+    }));
+}
+
 /// Строка журнала: время, номер процесса, текст. Ошибки записи не важны.
 pub fn line(text: &str) {
     let Some(path) = PATH.get() else { return };

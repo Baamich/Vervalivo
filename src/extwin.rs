@@ -10,8 +10,8 @@ use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::Accessibility::{SetWinEventHook, HWINEVENTHOOK};
 use windows::Win32::UI::WindowsAndMessaging::{
     GetAncestor, GetClassNameW, GetWindow, GetWindowLongPtrW, IsWindow, KillTimer, SetTimer,
-    ShowWindowAsync, EVENT_OBJECT_SHOW, GA_ROOT, GWL_STYLE, GW_OWNER, OBJID_WINDOW, SW_HIDE,
-    SW_SHOWNA, WINEVENT_OUTOFCONTEXT, WS_CAPTION, WS_THICKFRAME,
+    ShowWindowAsync, EVENT_OBJECT_SHOW, GA_ROOT, GWL_EXSTYLE, GWL_STYLE, GW_OWNER, OBJID_WINDOW,
+    SW_HIDE, SW_SHOWNA, WINEVENT_OUTOFCONTEXT, WS_CAPTION, WS_EX_TOPMOST, WS_THICKFRAME,
 };
 
 /// Сколько окно ждёт, пока его заберут вкладкой.
@@ -22,6 +22,8 @@ const DEVTOOLS_GRACE: Duration = Duration::from_secs(5);
 thread_local! {
     static WATCHED: Cell<u32> = const { Cell::new(0) };
     static HIDDEN: RefCell<Vec<isize>> = const { RefCell::new(Vec::new()) };
+    /// Уже показали обратно: наш же показ приходит событием, и окно пряталось снова и снова.
+    static RELEASED: RefCell<Vec<isize>> = const { RefCell::new(Vec::new()) };
     static TIMER: Cell<usize> = const { Cell::new(0) };
     static DEVTOOLS: Cell<Option<Instant>> = const { Cell::new(None) };
 }
@@ -63,6 +65,10 @@ fn is_browser_window(window: HWND) -> bool {
         {
             return false;
         }
+        // поверх всех — «картинка в картинке», не окно браузера
+        if GetWindowLongPtrW(window, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0 != 0 {
+            return false;
+        }
         let style = GetWindowLongPtrW(window, GWL_STYLE) as u32;
         if style & WS_CAPTION.0 != WS_CAPTION.0 || style & WS_THICKFRAME.0 == 0 {
             return false;
@@ -88,6 +94,9 @@ unsafe extern "system" fn shown(
     if DEVTOOLS.with(|d| d.get().is_some_and(|t| t.elapsed() < DEVTOOLS_GRACE)) {
         return;
     }
+    if RELEASED.with(|r| r.borrow().contains(&(window.0 as isize))) {
+        return;
+    }
     let _ = ShowWindowAsync(window, SW_HIDE);
     HIDDEN.with(|h| {
         let mut h = h.borrow_mut();
@@ -108,6 +117,12 @@ unsafe extern "system" fn release(_: HWND, _: u32, id: usize, _: u32) {
     for window in HIDDEN.with(|h| std::mem::take(&mut *h.borrow_mut())) {
         let window = HWND(window as *mut _);
         if IsWindow(Some(window)).as_bool() {
+            RELEASED.with(|r| {
+                let mut r = r.borrow_mut();
+                // номера закрытых окон Windows отдаёт новым
+                r.retain(|w| IsWindow(Some(HWND(*w as *mut _))).as_bool());
+                r.push(window.0 as isize);
+            });
             let _ = ShowWindowAsync(window, SW_SHOWNA);
         }
     }

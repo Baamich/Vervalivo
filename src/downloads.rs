@@ -14,6 +14,8 @@ use crate::browser::{Event, Queue};
 
 /// Больше не помним: список в панели короткий, файл маленький.
 const LIMIT: usize = 100;
+/// Столько строк показывает панель.
+const SHOWN: usize = 30;
 
 pub struct Download {
     pub id: u32,
@@ -29,6 +31,9 @@ pub struct Download {
     private: bool,
     /// Вкладка, с которой качается: пока идёт загрузка, она не засыпает и не выгружается.
     tab: u32,
+    /// Готового файла уже нет на месте. Диск смотрим, когда открывают список (`check_files`), а
+    /// не на каждое обновление панели: файл мог лежать на уснувшем или сетевом диске.
+    gone: bool,
 }
 
 fn now() -> u64 {
@@ -51,10 +56,7 @@ impl Downloads {
         let file = dir.join("downloads.json");
         let mut list = Vec::new();
         let mut next_id = 1;
-        if let Some(v) = std::fs::read_to_string(&file)
-            .ok()
-            .and_then(|t| serde_json::from_str::<Value>(&t).ok())
-        {
+        if let Some(v) = crate::files::read_json(&file) {
             for d in v.as_array().into_iter().flatten().take(LIMIT) {
                 let state = match d["state"].as_str() {
                     Some("done") => "done",
@@ -72,6 +74,7 @@ impl Downloads {
                     started: d["started"].as_u64().unwrap_or(0),
                     private: false,
                     tab: 0,
+                    gone: false,
                 });
                 next_id += 1;
             }
@@ -97,12 +100,8 @@ impl Downloads {
                 })
             })
             .collect();
-        let temp = self.file.with_extension("json.tmp");
-        let ok = std::fs::write(&temp, Value::Array(list).to_string())
-            .and_then(|_| std::fs::rename(&temp, &self.file));
-        if let Err(e) = ok {
-            eprintln!("[vervalivo] список загрузок не сохранился: {e}");
-        }
+        let text = Value::Array(list).to_string();
+        crate::files::write_later(&self.file, text);
     }
 
     /// Новая загрузка: следим за ходом, окно WebView2 не показываем.
@@ -153,9 +152,16 @@ impl Downloads {
                 started: now(),
                 private,
                 tab,
+                gone: false,
             },
         );
-        self.list.truncate(LIMIT);
+        // лишнее — с конца, но идущую загрузку из списка не выкидываем
+        while self.list.len() > LIMIT {
+            let Some(i) = self.list.iter().rposition(|d| d.op.is_none()) else {
+                break;
+            };
+            self.list.remove(i);
+        }
         Ok(())
     }
 
@@ -261,6 +267,17 @@ impl Downloads {
         changed
     }
 
+    /// Список открыли: на месте ли готовые файлы. `true` — что-то изменилось.
+    pub fn check_files(&mut self) -> bool {
+        let mut changed = false;
+        for d in self.list.iter_mut().take(SHOWN) {
+            let gone = d.state == "done" && !Path::new(&d.path).is_file();
+            changed |= gone != d.gone;
+            d.gone = gone;
+        }
+        changed
+    }
+
     /// Вкладки, с которых сейчас что-то качается.
     pub fn busy_tabs(&self) -> Vec<u32> {
         self.list
@@ -311,16 +328,15 @@ impl Downloads {
         let list: Vec<_> = self
             .list
             .iter()
-            .take(30)
+            .take(SHOWN)
             .map(|d| {
                 let name = Path::new(&d.path)
                     .file_name()
                     .map(|n| n.to_string_lossy().into_owned())
                     .unwrap_or_else(|| d.url.clone());
-                let exists = d.state != "done" || Path::new(&d.path).is_file();
                 json!({
                     "id": d.id, "name": name, "url": d.url, "total": d.total,
-                    "received": d.received, "state": d.state, "exists": exists,
+                    "received": d.received, "state": d.state, "exists": !d.gone,
                 })
             })
             .collect();

@@ -2316,6 +2316,8 @@ impl App {
             }],
         };
         session::save(&self.root, &saved);
+        // настройки и плитки пишутся в фоне: перед выходом — на диск
+        crate::files::flush();
     }
 }
 

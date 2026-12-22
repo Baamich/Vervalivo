@@ -2,9 +2,20 @@
 // на Linux и macOS часть общего кода (импорт, Efirra, расширения) не нужна
 #![cfg_attr(not(windows), allow(dead_code))]
 
+/// `eprintln!` из std паникует, если писать некуда: программа, что нас запустила, закрыла свой конец
+/// stderr. Паника внутри обработчика Windows — конец процесса: так 0.2.6 падала 19.12.2026 от своей
+/// же строки диагностики. Здесь ошибка записи не важна; имя то же, чтобы не ошибиться случайно.
+macro_rules! eprintln {
+    ($($arg:tt)*) => {{
+        use std::io::Write as _;
+        let _ = writeln!(std::io::stderr(), $($arg)*);
+    }};
+}
+
 // общее для всех систем: адресная строка, история, закладки, сессия, настройки, свои страницы
 mod address;
 mod bookmarks;
+mod files;
 mod history;
 mod keys;
 mod pages;
@@ -48,6 +59,8 @@ mod page_translate;
 mod passwords;
 #[cfg(windows)]
 mod permissions;
+#[cfg(windows)]
+mod pip;
 #[cfg(windows)]
 mod popup;
 #[cfg(windows)]

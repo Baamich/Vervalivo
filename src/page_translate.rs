@@ -12,6 +12,8 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 /// Строк и знаков в одном запросе: больше Google не принимает.
 const BATCH_ITEMS: usize = 100;
 const BATCH_CHARS: usize = 4500;
+/// Запросов сразу: большая страница (120 тысяч знаков) по одному переводилась 12 с.
+const PARALLEL: usize = 4;
 
 /// Собрать текст страницы. Если она уже переведена — вернуть оригинал и ответить `restored`.
 /// Ответ: `{"texts": [...]}` (последняя строка — заголовок вкладки) или `{"restored": true}`.
@@ -148,15 +150,68 @@ fn ask(batch: &[&str], to: &str) -> Result<Vec<String>, String> {
 }
 
 /// Перевести строки на `to` («ru», «en»). Одинаковые строки — один раз, пустые не отправляем.
+/// Кусок не перевёлся и со второго раза — его строки пустые: на странице останется оригинал.
 /// Долго (сеть): только в своём потоке.
 pub fn translate(texts: &[String], to: &str) -> Result<Vec<String>, String> {
+    translate_with(texts, |batch| ask(batch, to))
+}
+
+fn translate_with(
+    texts: &[String],
+    ask: impl Fn(&[&str]) -> Result<Vec<String>, String> + Sync,
+) -> Result<Vec<String>, String> {
+    let mut place = std::collections::HashMap::new();
     let mut unique: Vec<&str> = Vec::new();
-    for t in texts {
-        if !t.is_empty() && !unique.contains(&t.as_str()) {
+    for t in texts.iter().filter(|t| !t.is_empty()) {
+        place.entry(t.as_str()).or_insert_with(|| {
             unique.push(t);
-        }
+            unique.len() - 1
+        });
     }
-    let mut done: Vec<String> = Vec::with_capacity(unique.len());
+    let batches = batches(&unique);
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let done = std::sync::Mutex::new(vec![String::new(); unique.len()]);
+    let failed = std::sync::Mutex::new(None);
+    std::thread::scope(|s| {
+        for _ in 0..PARALLEL.min(batches.len()) {
+            s.spawn(|| loop {
+                let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let Some(range) = batches.get(i) else { return };
+                let batch = &unique[range.clone()];
+                match ask(batch).or_else(|_| ask(batch)) {
+                    Ok(list) => {
+                        let mut done = done.lock().unwrap_or_else(|e| e.into_inner());
+                        for (at, text) in range.clone().zip(list) {
+                            done[at] = text;
+                        }
+                    }
+                    Err(e) => *failed.lock().unwrap_or_else(|e| e.into_inner()) = Some(e),
+                }
+            });
+        }
+    });
+    let done = done.into_inner().unwrap_or_else(|e| e.into_inner());
+    // не перевелось совсем ничего — ошибка, а не «перевод готов»
+    if let Some(e) = failed.into_inner().unwrap_or_else(|e| e.into_inner()) {
+        if done.iter().all(String::is_empty) {
+            return Err(e);
+        }
+        eprintln!("[vervalivo] перевод страницы: часть осталась как была: {e}");
+    }
+    Ok(texts
+        .iter()
+        .map(|t| {
+            place
+                .get(t.as_str())
+                .map(|i| done[*i].clone())
+                .unwrap_or_default()
+        })
+        .collect())
+}
+
+/// Строки кусками, какие принимает Google.
+fn batches(unique: &[&str]) -> Vec<std::ops::Range<usize>> {
+    let mut out = Vec::new();
     let mut start = 0;
     while start < unique.len() {
         let mut end = start;
@@ -169,24 +224,39 @@ pub fn translate(texts: &[String], to: &str) -> Result<Vec<String>, String> {
             chars += len;
             end += 1;
         }
-        done.extend(ask(&unique[start..end], to)?);
+        out.push(start..end);
         start = end;
     }
-    Ok(texts
-        .iter()
-        .map(|t| {
-            unique
-                .iter()
-                .position(|u| *u == t)
-                .map(|i| done[i].clone())
-                .unwrap_or_default()
-        })
-        .collect())
+    out
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn one_bad_piece_does_not_cancel_the_page() {
+        let texts: Vec<String> = (0..450)
+            .map(|i| format!("text {}", i % 440))
+            .chain([String::new()])
+            .collect();
+        let up = |b: &[&str]| Ok(b.iter().map(|t| t.to_uppercase()).collect::<Vec<_>>());
+        // порядок и повторы на месте, пустая — пустая
+        let all = translate_with(&texts, up).unwrap();
+        assert!(all.iter().zip(&texts).all(|(a, b)| *a == b.to_uppercase()));
+        // кусок с «text 150» не переводится никогда: пустой только он
+        let some = translate_with(&texts, |b| {
+            if b.contains(&"text 150") {
+                return Err("нет".into());
+            }
+            up(b)
+        })
+        .unwrap();
+        assert_eq!(some[0], "TEXT 0");
+        assert_eq!(some[150], "");
+        assert_eq!(some[439], "TEXT 439");
+        assert!(translate_with(&texts, |_| Err("нет".into())).is_err());
+    }
 
     #[test]
     fn answers_of_every_shape() {

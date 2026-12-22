@@ -56,10 +56,7 @@ fn icon_ok(icon: &str) -> bool {
 impl Tiles {
     pub fn load(dir: &Path) -> Self {
         let path = dir.join("tiles.json");
-        let list = match std::fs::read_to_string(&path)
-            .ok()
-            .and_then(|t| serde_json::from_str::<Value>(&t).ok())
-        {
+        let list = match crate::files::read_json(&path) {
             Some(Value::Array(items)) => items.iter().filter_map(from_value).take(LIMIT).collect(),
             _ => START
                 .iter()
@@ -77,12 +74,7 @@ impl Tiles {
     }
 
     pub fn save(&self) {
-        let temp = self.path.with_extension("json.tmp");
-        let text = self.to_value().to_string();
-        let result = std::fs::write(&temp, text).and_then(|_| std::fs::rename(&temp, &self.path));
-        if let Err(e) = result {
-            eprintln!("[vervalivo] плитки не сохранились: {e}");
-        }
+        crate::files::write_later(&self.path, self.to_value().to_string());
     }
 
     pub fn to_value(&self) -> Value {
@@ -267,7 +259,9 @@ fn curl(url: &str, limit: usize) -> Option<Vec<u8>> {
         .take()?
         .take(limit as u64)
         .read_to_end(&mut out);
-    let _ = child.kill();
+    if out.len() >= limit {
+        let _ = child.kill();
+    }
     let status = child.wait().ok()?;
     // убили сами на пределе — это не ошибка
     (read.is_ok() && (status.success() || out.len() >= limit) && !out.is_empty()).then_some(out)

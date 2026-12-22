@@ -79,7 +79,9 @@
 
   /* вкладки */
   .strip { height: 30px; display: flex; align-items: flex-end; gap: 2px; padding: 0 0 0 6px; app-region: drag; }
-  .strip .tab, .strip button, .strip .gchip, #private { app-region: no-drag; }
+  /* одна область на все вкладки, не по одной на каждую: каждый прямоугольник WebView2 держит окном,
+     и любая перемена в полосе двигала их все на главном потоке (20 вкладок — 50 мс, 2026-12-22) */
+  #tabs, .strip > button, #private { app-region: no-drag; }
   /* кнопки окна: своя рамка без системного заголовка */
   .wbtns { display: flex; align-self: flex-start; margin-left: auto; app-region: no-drag; }
   .wbtns button { width: 46px; height: 28px; border-radius: 0; color: var(--dim); }
@@ -717,6 +719,10 @@
       shutWhat: "Похоже, её закрыло расширение — обычно это блокировщик рекламы.",
       shutOpen: "Открыть всё равно",
       shutNo: "Не открывать",
+      hungWho: "Страница не отвечает",
+      hungWhat: "Она занята и, скорее всего, скоро оживёт. Перезагрузка сотрёт то, что вы в ней ввели.",
+      hungReload: "Перезагрузить",
+      hungWait: "Подождать",
       askWants: "{o} просит доступ",
       askAllow: "Разрешить",
       askDeny: "Запретить",
@@ -903,6 +909,10 @@
       shutWhat: "An extension probably closed it, usually an ad blocker.",
       shutOpen: "Open anyway",
       shutNo: "Don't open",
+      hungWho: "The page is not responding",
+      hungWhat: "It is busy and will probably recover soon. Reloading will erase anything you typed in it.",
+      hungReload: "Reload",
+      hungWait: "Wait",
       askWants: "{o} asks for access",
       askAllow: "Allow",
       askDeny: "Block",
@@ -942,6 +952,8 @@
   const tabsEl = $("tabs");
   const send = (msg) => window.chrome.webview.postMessage(msg);
   let state = { tabs: [], active: 0, url: "", back: false, forward: false, loading: false };
+  // браузер попросил фокус в адресную строку, а состояние окна ещё не пришло
+  let focusAsked = false;
   let drag = null;
 
   const SPEAKER = '<svg viewBox="0 0 24 24"><path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M17 9a4 4 0 0 1 0 6"/></svg>';
@@ -958,51 +970,10 @@
     return tab.title || shown(tab.url) || t("newTab");
   }
 
+  // вкладка на полосе: элемент один на всю её жизнь, меняется только то, что изменилось
   function renderTab(tab) {
     const el = document.createElement("div");
-    const group = tab.group ? (state.groups || []).find((g) => g.id === tab.group) : null;
-    el.className = "tab" + (tab.id === state.active ? " active" : "") + (tab.asleep ? " asleep" : "")
-      + (tab.pinned ? " pinned" : "") + (group ? " grouped" : "") + (group && group.collapsed ? " collapsed" : "");
-    if (group) el.style.setProperty("--g", COLORS[group.color] || COLORS.grey);
     el.dataset.id = tab.id;
-    el.dataset.group = group ? group.id : "";
-    el.title = tabTitle(tab) + (tab.asleep ? "\n" + t("asleep") : "");
-
-    const icon = document.createElement("div");
-    icon.className = "icon";
-    if (tab.loading) {
-      icon.innerHTML = '<div class="spin"></div>';
-    } else if (tab.favicon) {
-      const img = document.createElement("img");
-      img.src = tab.favicon;
-      img.onerror = () => { icon.innerHTML = '<div class="dot"></div>'; };
-      icon.append(img);
-    } else {
-      icon.innerHTML = '<div class="dot"></div>';
-    }
-    el.append(icon);
-
-    const title = document.createElement("div");
-    title.className = "title";
-    title.textContent = tabTitle(tab);
-    el.append(title);
-
-    if (tab.audio || tab.muted) {
-      const audio = document.createElement("button");
-      audio.className = "audio";
-      audio.innerHTML = tab.muted ? MUTED : SPEAKER;
-      audio.title = t(tab.muted ? "unmute" : "mute");
-      audio.onclick = (e) => { e.stopPropagation(); send({ cmd: "mute", id: tab.id }); };
-      el.append(audio);
-    }
-
-    const close = document.createElement("button");
-    close.className = "close";
-    close.innerHTML = CROSS;
-    close.title = t("closeTab");
-    close.onclick = (e) => { e.stopPropagation(); send({ cmd: "close", id: tab.id }); };
-    el.append(close);
-
     el.addEventListener("pointerdown", (e) => {
       if (e.button === 1) { e.preventDefault(); return; }
       if (e.button !== 0 || e.target.closest("button")) return;
@@ -1016,8 +987,61 @@
     el.addEventListener("auxclick", (e) => {
       if (e.button === 1) send({ cmd: "close", id: tab.id });
     });
-    el.addEventListener("contextmenu", (e) => { e.preventDefault(); openTabMenu(tab, e.clientX, e.clientY); });
+    el.addEventListener("contextmenu", (e) => { e.preventDefault(); openTabMenu(el.tab, e.clientX, e.clientY); });
     return el;
+  }
+
+  function fillTab(el, tab, group) {
+    el.tab = tab;
+    el.className = "tab" + (tab.id === state.active ? " active" : "") + (tab.asleep ? " asleep" : "")
+      + (tab.pinned ? " pinned" : "") + (group ? " grouped" : "") + (group && group.collapsed ? " collapsed" : "");
+    if (group) el.style.setProperty("--g", COLORS[group.color] || COLORS.grey);
+    else el.style.removeProperty("--g");
+    if (tab.pinned) { el.style.width = ""; el.style.flex = ""; }
+    el.dataset.group = group ? group.id : "";
+    el.title = tabTitle(tab) + (tab.asleep ? "\n" + t("asleep") : "");
+    // значок и кнопки — заново, только если они другие: щелчок по крестику не должен попасть в пустоту
+    const parts = JSON.stringify([tab.favicon, tab.loading, tab.audio, tab.muted, lang]);
+    if (el.parts !== parts) {
+      el.parts = parts;
+      el.replaceChildren(...tabParts(tab));
+    }
+    el.querySelector(".title").textContent = tabTitle(tab);
+  }
+
+  function tabParts(tab) {
+    const icon = document.createElement("div");
+    icon.className = "icon";
+    if (tab.loading) {
+      icon.innerHTML = '<div class="spin"></div>';
+    } else if (tab.favicon) {
+      const img = document.createElement("img");
+      img.src = tab.favicon;
+      img.onerror = () => { icon.innerHTML = '<div class="dot"></div>'; };
+      icon.append(img);
+    } else {
+      icon.innerHTML = '<div class="dot"></div>';
+    }
+    const title = document.createElement("div");
+    title.className = "title";
+    const out = [icon, title];
+
+    if (tab.audio || tab.muted) {
+      const audio = document.createElement("button");
+      audio.className = "audio";
+      audio.innerHTML = tab.muted ? MUTED : SPEAKER;
+      audio.title = t(tab.muted ? "unmute" : "mute");
+      audio.onclick = (e) => { e.stopPropagation(); send({ cmd: "mute", id: tab.id }); };
+      out.push(audio);
+    }
+
+    const close = document.createElement("button");
+    close.className = "close";
+    close.innerHTML = CROSS;
+    close.title = t("closeTab");
+    close.onclick = (e) => { e.stopPropagation(); send({ cmd: "close", id: tab.id }); };
+    out.push(close);
+    return out;
   }
 
   // ---------- группы и меню вкладки ----------
@@ -1720,21 +1744,35 @@
   }
   window.addEventListener("resize", () => { if (!drag) sizeTabs(); });
 
+  // элементы вкладок и ярлыков групп между обновлениями: раньше каждая смена заголовка любой вкладки
+  // пересоздавала всю полосу, и щелчок по крестику, начатый до неё, пропадал
+  let stripKept = new Map();
+
   function show() {
     renderRail();
     // пока вкладку держат, полосу не перерисовываем: иначе пропадёт элемент, который держит мышь
     if (!drag) {
+      const kept = new Map();
+      const keep = (key, make) => {
+        const el = stripKept.get(key) || make();
+        kept.set(key, el);
+        return el;
+      };
       const items = [];
       let last = null;
       for (const tab of state.tabs) {
         if (tab.group && tab.group !== last) {
           const g = (state.groups || []).find((x) => x.id === tab.group);
-          if (g) items.push(renderChip(g));
+          if (g) items.push(keep("g" + JSON.stringify([g, lang]), () => renderChip(g)));
         }
         last = tab.group;
-        items.push(renderTab(tab));
+        const el = keep(tab.id, () => renderTab(tab));
+        fillTab(el, tab, tab.group && (state.groups || []).find((x) => x.id === tab.group));
+        items.push(el);
       }
-      tabsEl.replaceChildren(...items);
+      stripKept = kept;
+      const now = tabsEl.children;
+      if (now.length !== items.length || items.some((el, i) => el !== now[i])) tabsEl.replaceChildren(...items);
       sizeTabs();
     }
     $("back").disabled = !state.back;
@@ -1820,24 +1858,43 @@
   $("askClose").onclick = () => send({ cmd: "permission", dismiss: true });
 
   // ---------- вкладку по щелчку сразу закрыло расширение ----------
+  // карточка с двумя кнопками под адресом: эта и «страница не отвечает»; сама уходит через 15 с
   const shutEl = $("shut");
-  let shutUrl = "", shutTimer = 0;
-  function showShut(s) {
+  let shutCard = null, shutTimer = 0;
+  function showCard(card) {
     clearTimeout(shutTimer);
-    shutUrl = s ? s.url : "";
-    if (!s) { if (!shutEl.hidden) { shutEl.hidden = true; overlays(); } return; }
-    $("shutWho").textContent = t("shutWho").replace("{o}", s.host);
-    $("shutWhat").textContent = t("shutWhat");
-    $("shutOpen").textContent = t("shutOpen");
-    $("shutNo").textContent = t("shutNo");
+    shutCard = card;
+    if (!card) { if (!shutEl.hidden) { shutEl.hidden = true; overlays(); } return; }
+    $("shutWho").textContent = card.who;
+    $("shutWhat").textContent = card.what;
+    $("shutOpen").textContent = card.yes;
+    $("shutNo").textContent = card.no;
     shutEl.hidden = false;
     shutEl.style.left = Math.max(8, address.getBoundingClientRect().left) + "px";
     shutEl.style.top = (document.querySelector(".bar").getBoundingClientRect().bottom + 4) + "px";
     overlays();
-    shutTimer = setTimeout(() => showShut(null), 15000);
+    shutTimer = setTimeout(() => showCard(null), 15000);
   }
-  $("shutOpen").onclick = () => { send({ cmd: "openTab", url: shutUrl }); showShut(null); };
-  $("shutNo").onclick = () => showShut(null);
+  $("shutOpen").onclick = () => { const card = shutCard; showCard(null); card?.onYes(); };
+  $("shutNo").onclick = () => { const card = shutCard; showCard(null); card?.onNo?.(); };
+
+  function showShut(s) {
+    showCard({
+      who: t("shutWho").replace("{o}", s.host), what: t("shutWhat"), yes: t("shutOpen"), no: t("shutNo"),
+      onYes: () => send({ cmd: "openTab", url: s.url }),
+    });
+  }
+
+  // страница занята: браузер сообщает каждые несколько секунд; «Подождать» — минуту не напоминать
+  let hungQuiet = 0;
+  function showHung() {
+    if (performance.now() < hungQuiet) return;
+    showCard({
+      hung: true, who: t("hungWho"), what: t("hungWhat"), yes: t("hungReload"), no: t("hungWait"),
+      onYes: () => send({ cmd: "reload" }),
+      onNo: () => { hungQuiet = performance.now() + 60000; },
+    });
+  }
 
   // ---------- своё окно разрешения: звук вкладки для программы, показ экрана сайтом ----------
   const capEl = $("capask");
@@ -2385,10 +2442,18 @@
     const msg = e.data;
     if (msg.themeVars) applyTheme(msg.themeVars);
     if (msg.lang) { lang = msg.lang === "auto" ? sys : (WORDS[msg.lang] ? msg.lang : lang); translate(); }
-    if (msg.focusAddress) { address.focus(); address.select(); }
+    if (msg.focusAddress) {
+      // просьба приходит дважды: открыли вкладку и создалась её страница. Уже печатают — не
+      // выделяем: следующая буква стёрла бы набранное
+      const typing = document.activeElement === address && address.value !== shown(state.url);
+      address.focus();
+      if (!typing) address.select();
+      focusAsked = true;
+    }
     if (msg.suggest) onSuggest(msg.suggest);
     if (msg.bookmarks) renderMarks(msg.bookmarks);
     if (msg.shut) showShut(msg.shut);
+    if (msg.hung) showHung();
     if (msg.extensions) renderExts(msg.extensions);
     if (msg.zoomBubble) showZoom(msg.zoomBubble);
     if (msg.openFind) openFind();
@@ -2411,9 +2476,18 @@
     if (msg.find) $("findCount").textContent = msg.find.count ? msg.find.index + "/" + msg.find.count : (findText.value ? "0/0" : "");
     if (msg.tabs) {
       const switched = msg.active !== state.active;
-      if (switched) { closeFind(); renderPwPick(null); }
+      if (switched) {
+        closeFind();
+        renderPwPick(null);
+        if (shutCard?.hung) showCard(null);
+      }
+      // браузер сам поставил фокус в адресную строку этой, новой вкладки — не отбираем
+      const untouched = address.value === shown(state.url);
+      const keep = focusAsked && document.activeElement === address;
+      focusAsked = false;
       state = msg;
-      if (switched && document.activeElement === address) address.blur();
+      if (switched && keep && untouched) { address.value = shown(state.url); address.select(); }
+      else if (switched && !keep && document.activeElement === address) address.blur();
       show();
     }
   });

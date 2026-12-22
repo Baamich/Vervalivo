@@ -1,5 +1,81 @@
 [
   {
+    "version": "0.2.7",
+    "date": "2026-12-22",
+    "items": [
+      {
+        "kind": "new",
+        "ru": "Мини-окно для видео: наведите мышь на любое видео и нажмите кнопку сверху. Окно держится поверх других программ, в нём есть крестик, пауза и громкость.",
+        "en": "Mini window for video: point at any video and press the button at the top. The window stays on top of other programs and has close, pause and volume."
+      },
+      {
+        "kind": "fixed",
+        "ru": "«Картинка в картинке» из меню видео снова показывает окно.",
+        "en": "Picture in picture from the video menu shows its window again."
+      },
+      {
+        "kind": "fixed",
+        "ru": "Vervalivo больше не закрывается сама: найдена и исправлена причина внезапного падения.",
+        "en": "Vervalivo no longer closes by itself: the cause of a sudden crash is found and fixed."
+      },
+      {
+        "kind": "improved",
+        "ru": "Полоса вкладок нагружает процессор в несколько раз меньше, особенно когда вкладок много.",
+        "en": "The tab strip uses several times less CPU, especially with many tabs."
+      },
+      {
+        "kind": "fixed",
+        "ru": "Сохранённые пароли и настройки не затираются, если файл на миг оказался занят или выключилось питание.",
+        "en": "Saved passwords and settings are not overwritten if their file is briefly busy or the power goes out."
+      },
+      {
+        "kind": "fixed",
+        "ru": "Закрыли вкладку с видео во весь экран или ушли с неё: панель и вкладки возвращаются.",
+        "en": "Closing or leaving a tab with full-screen video brings the toolbar and tabs back."
+      },
+      {
+        "kind": "fixed",
+        "ru": "Ссылки из других программ открываются в обычном окне, а не в приватном. Вкладки обычного окна не теряются, если приватное закрыли последним.",
+        "en": "Links from other programs open in a normal window, not a private one. Tabs of the normal window are kept if the private one is closed last."
+      },
+      {
+        "kind": "fixed",
+        "ru": "Музыка во вкладке другого пространства больше не замолкает через полчаса.",
+        "en": "Music in a tab of another space no longer stops after half an hour."
+      },
+      {
+        "kind": "fixed",
+        "ru": "Вкладку можно вынести в новое окно, просто утащив её вниз, даже из развёрнутого окна.",
+        "en": "You can drag a tab down to open it in a new window, even from a maximized one."
+      },
+      {
+        "kind": "fixed",
+        "ru": "Печатать адрес можно сразу после Ctrl+N: первые буквы не теряются.",
+        "en": "You can type an address right after Ctrl+N: the first letters are not lost."
+      },
+      {
+        "kind": "new",
+        "ru": "Если страница не отвечает, можно подождать или перезагрузить её. Раньше она перезагружалась сама и теряла введённое.",
+        "en": "If a page is not responding, you can wait or reload it. It used to reload by itself and lose what you typed."
+      },
+      {
+        "kind": "improved",
+        "ru": "Свёрнутое или закрытое игрой окно отдаёт память.",
+        "en": "A minimized window, or one covered by a game, gives memory back."
+      },
+      {
+        "kind": "fixed",
+        "ru": "Скачанный файл сразу показывается готовым, а проверка обновлений без интернета честно говорит об этом.",
+        "en": "A finished download is shown as done right away, and the update check says so when there is no internet."
+      },
+      {
+        "kind": "improved",
+        "ru": "Большие страницы переводятся в три раза быстрее.",
+        "en": "Large pages are translated three times faster."
+      }
+    ]
+  },
+  {
     "version": "0.2.6",
     "date": "2026-12-18",
     "items": [

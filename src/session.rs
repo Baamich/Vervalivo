@@ -177,7 +177,23 @@ impl SavedWin {
 }
 
 pub fn load(dir: &Path) -> Option<Session> {
-    Session::from_json(&std::fs::read_to_string(path(dir)).ok()?)
+    let file = path(dir);
+    let data = match crate::files::read(&file) {
+        Ok(data) => data?,
+        Err(e) => {
+            eprintln!("[vervalivo] сессия не читается: {e}");
+            crate::files::suspect(&file);
+            return load_backup(dir);
+        }
+    };
+    let session = Session::from_json(&String::from_utf8_lossy(&data));
+    if session.is_none() {
+        // повреждена (выключили питание посреди записи): копия последнего запуска с вкладками
+        eprintln!("[vervalivo] сессия повреждена: берём прошлую");
+        crate::files::keep(&file);
+        return load_backup(dir);
+    }
+    session
 }
 
 fn backup_path(dir: &Path) -> PathBuf {
@@ -202,15 +218,21 @@ pub fn load_backup(dir: &Path) -> Option<Session> {
     Session::from_json(&std::fs::read_to_string(backup_path(dir)).ok()?)
 }
 
-/// Пишем во временный файл и подменяем: при падении посреди записи старая сессия цела.
+/// Записать сейчас и дождаться (выход, перезапуск).
 pub fn save(dir: &Path, session: &Session) {
-    let target = path(dir);
-    let temp = target.with_extension("json.tmp");
-    let result = std::fs::create_dir_all(dir)
-        .and_then(|_| std::fs::write(&temp, session.to_json()))
-        .and_then(|_| std::fs::rename(&temp, &target));
-    if let Err(e) = result {
+    if let Err(e) = crate::files::write(&path(dir), session.to_json().as_bytes()) {
         eprintln!("[vervalivo] сессия не сохранилась: {e}");
+    }
+}
+
+/// Записать в фоне; то же самое, что в прошлый раз, не пишем.
+pub fn save_later(dir: &Path, session: &Session) {
+    static LAST: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+    let text = session.to_json();
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    if *last != text {
+        last.clone_from(&text);
+        crate::files::write_later(&path(dir), text);
     }
 }
 

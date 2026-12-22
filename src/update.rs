@@ -85,11 +85,13 @@ fn curl(args: &[&str]) -> Option<Vec<u8>> {
 }
 
 /// Новый релиз, если он новее этого Vervalivo. Долго (сеть): только в своём потоке.
-pub fn check() -> Option<Release> {
+/// GitHub не ответил — ошибка, а не «это последняя версия». Ошибки здесь и ниже — ключами: слова в
+/// словаре настроек (`upErr_…`).
+pub fn check() -> Result<Option<Release>, String> {
     let api = format!("https://api.github.com/repos/{REPO}/releases/latest");
-    let body = curl(&["-H", "Accept: application/vnd.github+json", "--", &api])?;
-    let release = parse(&String::from_utf8_lossy(&body))?;
-    crate::store::newer(&release.version, env!("CARGO_PKG_VERSION")).then_some(release)
+    let body = curl(&["-H", "Accept: application/vnd.github+json", "--", &api]).ok_or("net")?;
+    Ok(parse(&String::from_utf8_lossy(&body))
+        .filter(|r| crate::store::newer(&r.version, env!("CARGO_PKG_VERSION"))))
 }
 
 /// SHA-256 файла (CNG Windows), строчными hex.
@@ -192,27 +194,30 @@ pub fn download(release: &Release, dir: &Path) -> Result<PathBuf, String> {
     let _ = std::fs::create_dir_all(&folder);
     let file = folder.join(format!("vervalivo-{}.exe", release.version));
     let part = file.with_extension("part");
-    let target = part.to_string_lossy().to_string();
-    curl(&[
-        "--max-filesize",
-        MAX_SIZE,
-        "-o",
-        &target,
-        "--",
-        &release.exe,
-    ])
-    .ok_or("загрузка не удалась")?;
+    // скачали в прошлый запуск и ещё не поставили: второй раз не качаем, но проверяем так же
+    if std::fs::rename(&file, &part).is_err() {
+        let target = part.to_string_lossy().to_string();
+        curl(&[
+            "--max-filesize",
+            MAX_SIZE,
+            "-o",
+            &target,
+            "--",
+            &release.exe,
+        ])
+        .ok_or("net")?;
+    }
     let expected = release
         .sha256
         .as_ref()
         .and_then(|url| curl(&["--max-filesize", "4096", "--", url]))
         .map(|text| String::from_utf8_lossy(&text).to_ascii_lowercase())
         .and_then(|t| t.split_whitespace().next().map(str::to_string))
-        .ok_or("нет контрольной суммы")?;
+        .ok_or("sum")?;
     let actual = sha256(&part);
     if actual.as_deref() != Some(expected.as_str()) {
         let _ = std::fs::remove_file(&part);
-        return Err("контрольная сумма не совпала".into());
+        return Err("sum".into());
     }
     // без подписи ключом релизов не ставим, даже если сумма сошлась
     let signature = release
@@ -224,7 +229,7 @@ pub fn download(release: &Release, dir: &Path) -> Result<PathBuf, String> {
         signature.is_some_and(|sig| signed("vervalivo-update", &release.version, &expected, &sig));
     if !valid {
         let _ = std::fs::remove_file(&part);
-        return Err("нет подписи Vervalivo или она не совпала".into());
+        return Err("sig".into());
     }
     std::fs::rename(&part, &file).map_err(|e| e.to_string())?;
     Ok(file)
@@ -252,7 +257,13 @@ pub fn cleanup(dir: &Path) {
     }
     if let Ok(entries) = std::fs::read_dir(dir.join("update")) {
         for e in entries.flatten() {
-            if e.path().extension().is_some_and(|x| x == "part") {
+            // недокачанное и версии, что уже стоят (или старше): новее текущей — ещё пригодится
+            let name = e.file_name().to_string_lossy().into_owned();
+            let newer = name
+                .strip_prefix("vervalivo-")
+                .and_then(|n| n.strip_suffix(".exe"))
+                .is_some_and(|v| crate::store::newer(v, env!("CARGO_PKG_VERSION")));
+            if !newer {
                 let _ = std::fs::remove_file(e.path());
             }
         }

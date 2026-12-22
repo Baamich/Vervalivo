@@ -4,4 +4,5 @@
 !.env.example
 /docs/TESTS.md
 /dist
+__pycache__/
 /.claude/

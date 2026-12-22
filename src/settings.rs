@@ -111,6 +111,8 @@ pub struct Settings {
     /// анимированная страница стоит на треть меньше процессора, прокрутка и видео не меняются.
     /// Меняет параметры WebView2 — действует после перезапуска.
     pub fps60: bool,
+    /// Кнопка «в мини-окно» на видео страниц (`pip.rs`).
+    pub video_button: bool,
     /// Представляться Chrome и в расширениях (`--user-agent`): вкладки WebView2 и так видят Chrome,
     /// а расширения — Edge, и сайты расширений строят страницы «для Edge». Действует после перезапуска.
     pub site_chrome: bool,
@@ -149,6 +151,7 @@ impl Default for Settings {
             theme_light: crate::themes::LIGHT_DEFAULT.into(),
             theme_dark: crate::themes::DARK_DEFAULT.into(),
             fps60: true,
+            video_button: true,
             site_chrome: true,
             smart_screen: true,
             auto_update: true,
@@ -215,6 +218,7 @@ impl Settings {
             "themeLight": self.theme_light,
             "themeDark": self.theme_dark,
             "fps60": self.fps60,
+            "videoButton": self.video_button,
             "siteChrome": self.site_chrome,
             "smartScreen": self.smart_screen,
             "autoUpdate": self.auto_update,
@@ -253,6 +257,9 @@ impl Settings {
             .filter(|t| crate::themes::id_valid(t))
         {
             self.theme_dark = t.to_string();
+        }
+        if let Some(on) = v["videoButton"].as_bool() {
+            self.video_button = on;
         }
         if let Some(f) = v["fps60"].as_bool() {
             self.fps60 = f;
@@ -395,10 +402,7 @@ impl Settings {
 
     pub fn load(dir: &Path) -> Self {
         let mut s = Self::default();
-        if let Some(v) = std::fs::read_to_string(path(dir))
-            .ok()
-            .and_then(|t| serde_json::from_str::<Value>(&t).ok())
-        {
+        if let Some(v) = crate::files::read_json(&path(dir)) {
             s.apply(&v);
         }
         #[cfg(windows)]
@@ -422,14 +426,7 @@ impl Settings {
     }
 
     pub fn save(&self, dir: &Path) {
-        let target = path(dir);
-        let temp = target.with_extension("json.tmp");
-        let result = std::fs::create_dir_all(dir)
-            .and_then(|_| std::fs::write(&temp, self.to_value().to_string()))
-            .and_then(|_| std::fs::rename(&temp, &target));
-        if let Err(e) = result {
-            eprintln!("[vervalivo] настройки не сохранились: {e}");
-        }
+        crate::files::write_later(&path(dir), self.to_value().to_string());
         #[cfg(windows)]
         crate::efirra::set_rules(&self.tab_audio);
     }

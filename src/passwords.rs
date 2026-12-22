@@ -264,15 +264,25 @@ impl Passwords {
             never: Vec::new(),
             lock: Lock::Unknown,
         };
-        let Some(mut plain) = std::fs::read(&me.file)
-            .ok()
-            .and_then(|raw| unsafe { dpapi(&raw, false) })
-        else {
-            return me;
+        // файл есть, а прочитать или расшифровать не вышло (занят, сменился ключ Windows): перед
+        // записью он уйдёт в сторону. Иначе первое же «Сохранить» записало бы поверх всех паролей один новый
+        let raw = match crate::files::read(&me.file) {
+            Ok(Some(raw)) => raw,
+            Ok(None) => return me,
+            Err(e) => {
+                eprintln!("[vervalivo] пароли не прочитались: {e}");
+                crate::files::suspect(&me.file);
+                return me;
+            }
         };
-        let parsed = serde_json::from_slice::<Value>(&plain).ok();
-        wipe_bytes(&mut plain);
+        let parsed = unsafe { dpapi(&raw, false) }.and_then(|mut plain| {
+            let v = serde_json::from_slice::<Value>(&plain).ok();
+            wipe_bytes(&mut plain);
+            v
+        });
         let Some(mut v) = parsed else {
+            eprintln!("[vervalivo] пароли не расшифровались");
+            crate::files::suspect(&me.file);
             return me;
         };
         let s = |v: &Value, k: &str| v[k].as_str().unwrap_or_default().to_string();
@@ -366,9 +376,7 @@ impl Passwords {
             eprintln!("[vervalivo] пароли не зашифровались");
             return;
         };
-        let temp = self.file.with_extension("dat.tmp");
-        let ok = std::fs::write(&temp, sealed).and_then(|_| std::fs::rename(&temp, &self.file));
-        if let Err(e) = ok {
+        if let Err(e) = crate::files::write(&self.file, &sealed) {
             eprintln!("[vervalivo] пароли не сохранились: {e}");
         }
     }
@@ -625,6 +633,24 @@ mod tests {
             "a\"b\\c\nпароль"
         );
         assert!(!back.should_offer("https://b.ru", "u", "x"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn unreadable_vault_is_not_overwritten() {
+        let dir = std::env::temp_dir().join(format!("vervalivo-pw-lost-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("passwords.dat"), b"not dpapi").unwrap();
+        let mut p = Passwords::load(&dir);
+        p.store("https://a.example", "u", "p");
+        let kept = std::fs::read_dir(&dir).unwrap().flatten().any(|e| {
+            e.file_name()
+                .to_string_lossy()
+                .starts_with("passwords.dat.lost-")
+                && std::fs::read(e.path()).unwrap() == b"not dpapi"
+        });
+        assert!(kept);
+        assert_eq!(Passwords::load(&dir).list.len(), 1);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

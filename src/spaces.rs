@@ -44,9 +44,7 @@ pub struct Spaces {
 impl Spaces {
     pub fn load(dir: &Path) -> Self {
         let path = dir.join("spaces.json");
-        let mut list: Vec<Space> = std::fs::read_to_string(&path)
-            .ok()
-            .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+        let mut list: Vec<Space> = crate::files::read_json(&path)
             .and_then(|v| v.as_array().cloned())
             .unwrap_or_default()
             .iter()
@@ -68,12 +66,7 @@ impl Spaces {
     }
 
     pub fn save(&self) {
-        let temp = self.path.with_extension("json.tmp");
-        let result = std::fs::write(&temp, self.to_value().to_string())
-            .and_then(|_| std::fs::rename(&temp, &self.path));
-        if let Err(e) = result {
-            eprintln!("[vervalivo] пространства не сохранились: {e}");
-        }
+        crate::files::write_later(&self.path, self.to_value().to_string());
     }
 
     pub fn to_value(&self) -> Value {

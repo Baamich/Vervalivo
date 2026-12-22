@@ -304,6 +304,15 @@
     </div>
   </section>
 
+  <section id="s-video" data-os="windows" data-g="tabs" data-sub="subVideo">
+    <h2 data-t="videoTitle"></h2>
+    <p class="hint" data-t="videoHint"></p>
+    <div class="choices">
+      <button class="choice" data-net="videoButton" data-v="1" data-t="netOn"></button>
+      <button class="choice" data-net="videoButton" data-v="0" data-t="netOff"></button>
+    </div>
+  </section>
+
   <section id="s-mem" data-g="tabs" data-sub="subMem">
     <h2 data-t="memTitle"></h2>
     <p class="hint" data-t="memHint"></p>
@@ -472,7 +481,7 @@
       aboutLicense: "Открытый код под лицензией MIT. Страницы показывает Microsoft Edge WebView2. Внутри: webview2-com, windows-rs, serde_json (MIT или Apache-2.0), rusqlite (MIT) и SQLite (общественное достояние).",
       updateCheck: "Проверить", updateApply: "Перезапустить и обновить",
       upIdle: "Проверяется раз за запуск, само.", upOff: "Сама не проверяется (выключено в «Куда ходит Vervalivo»): нажмите «Проверить».", upChecking: "Проверяется…", upLatest: "Это последняя версия.",
-      upReady: "Скачана версия {v}: перезапустится с теми же вкладками.", upError: "Не получилось: {e}",
+      upReady: "Скачана версия {v}: перезапустится с теми же вкладками.", upError: "Не получилось: {e}", upErr_net: "GitHub не отвечает, проверьте интернет.", upErr_sum: "файл скачался с ошибкой, попробуйте ещё раз.", upErr_sig: "у файла нет верной подписи Vervalivo, он не поставлен.",
       upDev: "Сборка разработки не обновляется сама.",
       upUnix: "На Linux и macOS Vervalivo сам не обновляется: новая версия — на странице релизов GitHub.",
       aboutLicenseUnix: "Открытый код под лицензией MIT. Страницы показывает движок системы: WebKitGTK на Linux, WKWebView на macOS. Внутри: wry, tao, serde_json (MIT или Apache-2.0), rusqlite (MIT) и SQLite (общественное достояние).",
@@ -482,6 +491,9 @@
       subStart: "Что открыть при запуске",
       subZoom: "Масштаб страниц по умолчанию",
       subMem: "Сон вкладок и сайты-исключения",
+      subVideo: "Кнопка на видео: смотреть поверх других окон",
+      videoTitle: "Мини-окно для видео",
+      videoHint: "Наведите мышь на видео — сверху посередине появится кнопка. Видео откроется в маленьком окне поверх других программ: крестик, пауза, громкость. Громкость у окна и у видео на странице одна. Действует в новых вкладках.",
       subDl: "Папка для загрузок",
       subPerm: "Камера, микрофон, уведомления…",
       subData: "История, кэш, cookie",
@@ -637,7 +649,7 @@
       aboutLicense: "Open source under the MIT license. Pages are shown by Microsoft Edge WebView2. Inside: webview2-com, windows-rs, serde_json (MIT or Apache-2.0), rusqlite (MIT) and SQLite (public domain).",
       updateCheck: "Check", updateApply: "Restart and update",
       upIdle: "Checked once per launch, on its own.", upOff: "Not checked on its own (turned off in Where Vervalivo connects): press Check.", upChecking: "Checking…", upLatest: "This is the latest version.",
-      upReady: "Version {v} is downloaded: restarts with the same tabs.", upError: "Failed: {e}",
+      upReady: "Version {v} is downloaded: restarts with the same tabs.", upError: "Failed: {e}", upErr_net: "GitHub does not respond, check your connection.", upErr_sum: "the file was damaged on the way, try again.", upErr_sig: "the file has no valid Vervalivo signature and was not installed.",
       upDev: "A development build does not update itself.",
       upUnix: "On Linux and macOS Vervalivo does not update itself: new versions are on the GitHub releases page.",
       aboutLicenseUnix: "Open source under the MIT license. Pages are shown by the system engine: WebKitGTK on Linux, WKWebView on macOS. Inside: wry, tao, serde_json (MIT or Apache-2.0), rusqlite (MIT) and SQLite (public domain).",
@@ -647,6 +659,9 @@
       subStart: "What opens on startup",
       subZoom: "Default page zoom",
       subMem: "Sleeping tabs and exceptions",
+      subVideo: "Button on videos: watch on top of other windows",
+      videoTitle: "Mini window for video",
+      videoHint: "Point at a video and a button appears at the top centre. The video opens in a small window on top of other programs, with close, pause and volume. The window and the video on the page share one volume. Applies to new tabs.",
       subDl: "Downloads folder",
       subPerm: "Camera, microphone, notifications…",
       subData: "History, cache, cookies",
@@ -1343,7 +1358,7 @@
     $("aboutVersion").textContent = t("aboutVersion").replace("{v}", lastUpdate.version);
     let key = { idle: "upIdle", checking: "upChecking", latest: "upLatest", ready: "upReady", error: "upError", dev: "upDev" }[u.state] || "upIdle";
     if (key === "upIdle" && settings && settings.autoUpdate === false) key = "upOff";
-    $("updateState").textContent = t(key).replace("{v}", u.version || "").replace("{e}", u.error || "");
+    $("updateState").textContent = t(key).replace("{v}", u.version || "").replace("{e}", /^(net|sum|sig)$/.test(u.error) ? t("upErr_" + u.error) : u.error || "");
     $("updateApply").hidden = u.state !== "ready";
     $("updateCheck").disabled = u.state === "checking";
     $("updateNotes").hidden = !(u.state === "ready" && u.notes);
