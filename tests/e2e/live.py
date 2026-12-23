@@ -1,4 +1,4 @@
-"""Настоящий интернет (в `run.py` не входит): `python live.py docs|video|store|exts|daily|look [папка для снимков]`."""
+"""Настоящий интернет (в `run.py` не входит): `python live.py docs|video|store|exts|daily|clip|look [папка для снимков]`."""
 import os, sys, time
 from stand import main, wait
 
@@ -127,6 +127,43 @@ def daily(s):
         s.open(url)
         ws = wait(lambda: next(t["webSocketDebuggerUrl"] for t in s.targets() if t["type"] == "page" and url.split("/")[2].replace("www.", "").split(".")[-2] in t["url"] and t["webSocketDebuggerUrl"] != page), 15)
         s.check(name + " открывается", ws and wait(lambda: len(s.ev(ws, "document.body.innerText").strip()) > 30 and "Страница не открылась" not in s.ev(ws, "document.body.innerText"), 15))
+
+
+def clip(s):
+    """Окно «Создать клип» на Twitch не под чатом. Без входа его нет: ставим такое же в его контейнер."""
+    s.extra = "--mute-audio"
+    s.start("https://www.twitch.tv/directory/all")
+    page = s.page("twitch.tv", 25)
+    card = "document.querySelector('a[data-a-target=\"preview-card-image-link\"]')"
+    wait(lambda: s.ev(page, "!!" + card), 20)
+    s.ev(page, card + ".click(); 1", gesture=True)
+    full = "document.querySelector('[data-a-target=player-fullscreen-button]')"
+    s.check("трансляция открылась", wait(lambda: s.ev(page, "!!%s && [...document.querySelectorAll('video')].some((v) => v.videoWidth)" % full), 20))
+    # 223573 — модуль Twitch со ссылкой на контейнер окна клипа; место и слой — как у самого окна
+    s.check("контейнер окна клипа найден", wait(lambda: s.ev(page, """(() => {
+      let load; self[Object.keys(self).find((k) => k.startsWith("webpackChunk"))].push([["vz" + Math.random()], {}, (r) => { load = r; }]);
+      const box = load(223573).O.current;
+      if (!box) return false;
+      const d = document.createElement("div");
+      d.id = "vz-clip"; d.className = "clip-editor-popup";
+      d.style.cssText = "position:fixed; top:0; width:760px; height:700px; z-index:3000; background:#18181b";
+      box.append(d);
+      return true;
+    })()"""), 10))
+    # слева — над видео, справа — над чатом; чат при этом должен быть открыт
+    seen = """(() => { const d = document.getElementById("vz-clip"); d.style.left = innerWidth - 760 + "px";
+      const chat = document.querySelector(".right-column").getBoundingClientRect();
+      return [chat.width > 300 && chat.right <= innerWidth + 1, ...[700, 330, 150].map((x) => document.elementFromPoint(innerWidth - x, 300) === d)].join(); })()"""
+    good = "true,true,true,true"
+    s.ev(page, "[...document.querySelectorAll('button')].find((b) => /alt\\+t/i.test(b.ariaLabel || '')).click(); 1", gesture=True)
+    s.check("театр: окно клипа над чатом", wait(lambda: s.ev(page, seen) == good, 5), s.ev(page, seen))
+    s.shot(page, os.path.join(OUT, "clip-theatre.png"))
+    s.ev(page, full + ".click(); 1", gesture=True)
+    wait(lambda: s.ev(page, "!!document.fullscreenElement"), 5)
+    time.sleep(1)
+    s.ev(page, "if (document.querySelector('.right-column--collapsed')) document.querySelector('[data-a-target=right-column__toggle-collapse-btn]').click(); 1", gesture=True)
+    s.check("полный экран с чатом: окно клипа над чатом", wait(lambda: s.ev(page, seen) == good, 5), s.ev(page, seen))
+    s.shot(page, os.path.join(OUT, "clip-full.png"))
 
 
 def look(s):

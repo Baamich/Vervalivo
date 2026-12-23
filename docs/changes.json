@@ -1,5 +1,36 @@
 [
   {
+    "version": "0.2.8",
+    "date": "2026-12-23",
+    "items": [
+      {
+        "kind": "fixed",
+        "ru": "AdBlock больше не открывает снова и снова вкладку «AdBlock обновлён».",
+        "en": "AdBlock no longer keeps opening its \"AdBlock has been updated\" tab."
+      },
+      {
+        "kind": "fixed",
+        "ru": "«Настройки» в окне AdBlock открываются вкладкой, и Vervalivo при этом не перезапускается.",
+        "en": "Settings in the AdBlock popup open in a tab, and Vervalivo no longer restarts when you click them."
+      },
+      {
+        "kind": "fixed",
+        "ru": "«Назад» и «вперёд» идут по страницам подряд, даже если вкладка спала. Раньше они ходили по кругу между двумя страницами.",
+        "en": "Back and forward go page by page even after a tab has slept. They used to loop between two pages."
+      },
+      {
+        "kind": "fixed",
+        "ru": "Адрес не остаётся выделенным и старым, когда вы щёлкнули по странице или перешли по ссылке.",
+        "en": "The address no longer stays selected and out of date after you click the page or follow a link."
+      },
+      {
+        "kind": "fixed",
+        "ru": "Twitch: окно «Создать клип» больше не прячется под чатом в театральном режиме и в полном экране.",
+        "en": "Twitch: the Create Clip window is no longer hidden under the chat in theatre mode and full screen."
+      }
+    ]
+  },
+  {
     "version": "0.2.7",
     "date": "2026-12-22",
     "items": [

@@ -74,6 +74,8 @@ mod store;
 #[cfg(windows)]
 mod tab_audio;
 #[cfg(windows)]
+mod trail;
+#[cfg(windows)]
 mod update;
 #[cfg(windows)]
 mod win;

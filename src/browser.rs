@@ -268,6 +268,10 @@ pub enum Event {
     PopupLoaded,
     PopupSize(i32, i32),
     ClosePopup,
+    /// Расширение из окна своей кнопки открывает вкладку.
+    PopupTab(String),
+    /// История вкладки у движка (ответ `Page.getNavigationHistory`).
+    Trail(u32, String),
     /// Поиск по странице: изменились номер или число совпадений.
     FindChanged(u32),
     /// Протокол отладки: id страницы-«цели» одного из наших WebView2.
@@ -432,9 +436,8 @@ struct Tab {
     group: Option<u32>,
     /// Последняя ошибка загрузки: адрес и код (для повтора с тем же текстом).
     last_error: Option<(String, COREWEBVIEW2_WEB_ERROR_STATUS)>,
-    /// Спящую страницу заменили новой (переход из спящей вкладки): «Назад» в начале
-    /// новой истории ведёт сюда.
-    back_to: Option<String>,
+    /// «Назад» и «Вперёд» за пределами страницы движка: до сна и выгрузки.
+    trail: crate::trail::Trail,
     /// Контекст изолированного мира скрипта паролей в открытом документе: подстановка — туда.
     pw_context: Option<i64>,
     /// Звук вкладки идёт в Efirra: вкладка не засыпает, пока он идёт.
@@ -696,6 +699,15 @@ const STORE_SCRIPT: &str = r#"(() => {
     e.stopImmediatePropagation();
     try { wv.postMessage({ vzStore: "install" }); } catch {}
   }, true);
+})();"#;
+
+/// Окно «Создать клип» на Twitch с открытым чатом (театр, полный экран) наполовину под ним: у окна
+/// слой 3000, у чата 3001, а место Twitch считает без ширины чата. Так и в Chrome. Поднимаем окно.
+const TWITCH_CLIP_SCRIPT: &str = r#"(() => {
+  if (window.top !== window || location.hostname !== "www.twitch.tv") return;
+  const css = new CSSStyleSheet();
+  css.replaceSync(".clip-editor-popup { z-index: 3002 !important; }");
+  document.adoptedStyleSheets.push(css);
 })();"#;
 
 /// Подсказка на странице: встали в поле входа — браузер включает канал скрипта паролей
@@ -1123,6 +1135,7 @@ impl Browser {
             | Event::Download(id, _, _)
             | Event::Hung(id)
             | Event::Pip(id, _, _)
+            | Event::Trail(id, _)
             | Event::Zoom(id) => self.window_of_tab(*id),
             Event::NewWindow { opener, .. } => self.window_of_tab(*opener),
             Event::Permission(ask) => self.window_of_tab(ask.tab),
@@ -1138,7 +1151,9 @@ impl Browser {
                 let active = unsafe { GetActiveWindow() };
                 self.has_window(active).then_some(active)
             }
-            Event::Open(_) | Event::Targets(_) | Event::EfirraOpen(_) => Some(self.last_active),
+            Event::Open(_) | Event::Targets(_) | Event::EfirraOpen(_) | Event::PopupTab(_) => {
+                Some(self.last_active)
+            }
             Event::SleepCreated(window, _)
             | Event::SleepMessage(window, _)
             | Event::SleepGone(window) => Some(*window),
@@ -2237,6 +2252,23 @@ impl Browser {
         match event {
             Event::Created(id, controller) => self.created(id, controller),
             Event::Changed(id) => self.refresh(id),
+            Event::Trail(id, json) => {
+                let Some(tab) = self.tab_mut(id) else { return };
+                if let (Some(page), Some((list, at))) = (&tab.page, crate::trail::parse(&json)) {
+                    if tab.trail.seen(list, at) {
+                        unsafe {
+                            let _ = page.view.CallDevToolsProtocolMethod(
+                                &HSTRING::from("Page.resetNavigationHistory"),
+                                &HSTRING::from("{}"),
+                                &CallDevToolsProtocolMethodCompletedHandler::create(Box::new(
+                                    |_, _| Ok(()),
+                                )),
+                            );
+                        }
+                    }
+                    self.panel_dirty = true;
+                }
+            }
             Event::Permission(ask) => {
                 let entry = format!("{} {}", ask.kind, crate::permissions::site_of(&ask.origin));
                 if self.settings.blocked.contains(&entry) {
@@ -2431,7 +2463,10 @@ impl Browser {
                 let from_site = self
                     .tab(opener)
                     .is_some_and(|t| !pages::is_internal(&t.url));
-                if from_site && url.as_deref().is_some_and(pages::is_internal) {
+                // `chrome.tabs.create` расширения тоже приходит сюда, от последней активной страницы
+                if from_site && url.as_deref().is_some_and(pages::is_internal)
+                    || url.as_deref().is_some_and(extension_ad)
+                {
                     unsafe {
                         let _ = args.SetHandled(true);
                         let _ = deferral.Complete();
@@ -2567,6 +2602,11 @@ impl Browser {
             Event::PopupLoaded => self.popup_measure(),
             Event::PopupSize(w, h) => self.popup_resize(w, h),
             Event::ClosePopup => self.close_popup(),
+            Event::PopupTab(url) => {
+                if !extension_ad(&url) {
+                    self.open_tab(Some(url), true, None, None);
+                }
+            }
             Event::SideCreated(controller) => self.side_created(controller),
             Event::SideMessage(json) => self.side_message(&json),
             Event::SideStep => self.side_step(),
@@ -2913,7 +2953,7 @@ impl Browser {
             pinned: saved.pinned,
             group: None,
             last_error: None,
-            back_to: None,
+            trail: Default::default(),
             pw_context: None,
             efirra_audio: None,
             audio_ok: None,
@@ -2992,7 +3032,7 @@ impl Browser {
             pinned: false,
             group: None,
             last_error: None,
-            back_to: None,
+            trail: Default::default(),
             pw_context: None,
             efirra_audio: None,
             audio_ok: None,
@@ -3149,6 +3189,12 @@ impl Browser {
                     }));
                 view.AddScriptToExecuteOnDocumentCreated(
                     &HSTRING::from(STORE_SCRIPT),
+                    &AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(
+                        |_, _| Ok(()),
+                    )),
+                )?;
+                view.AddScriptToExecuteOnDocumentCreated(
+                    &HSTRING::from(TWITCH_CLIP_SCRIPT),
                     &AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(
                         |_, _| Ok(()),
                     )),
@@ -4029,6 +4075,7 @@ impl Browser {
                 let expired = hidden.is_some_and(|h| discard.is_some_and(|d| h >= d));
                 if (expired || (tight && tab.asleep)) && !busy {
                     if let Some(page) = tab.page.take() {
+                        tab.trail.stow();
                         tab.pending = Some(tab.url.clone()).filter(|u| !u.is_empty());
                         tab.asleep = false;
                         tab.dozing = dozes(&tab.url);
@@ -4154,9 +4201,8 @@ impl Browser {
                     let _ = page.view.CanGoForward(&mut forward);
                 }
             }
-            if tab.back_to.is_some() {
-                back = BOOL(1);
-            }
+            back = tab.trail.can(true, back.as_bool()).into();
+            forward = tab.trail.can(false, forward.as_bool()).into();
         }
         serde_json::json!({
             "tabs": tabs,
@@ -4871,6 +4917,9 @@ impl Browser {
             }
             self.own_targets.insert(id.to_string());
             self.extension_targets.remove(id);
+            if extension_ad(url) {
+                continue;
+            }
             self.open_tab(Some(url.to_string()), true, None, None);
         }
         if waiting && self.adopt_tries < 10 {
@@ -6019,6 +6068,20 @@ impl Browser {
                     })),
                     &mut token,
                 )?;
+                // `chrome.tabs.create` приходит последней активной странице — часто этой. Без ответа
+                // движок открывает своё окно, а мы тут же закрываем кнопку: он падал (2026-12-23)
+                let q = queue.clone();
+                view.add_NewWindowRequested(
+                    &NewWindowRequestedEventHandler::create(Box::new(move |_, args| {
+                        let Some(args) = args else { return Ok(()) };
+                        let mut url = PWSTR::null();
+                        args.Uri(&mut url)?;
+                        args.SetHandled(true)?;
+                        q.push(Event::PopupTab(take_pwstr(url)));
+                        Ok(())
+                    })),
+                    &mut token,
+                )?;
                 let q = queue.clone();
                 view.add_NavigationCompleted(
                     &NavigationCompletedEventHandler::create(Box::new(move |_, _| {
@@ -6802,13 +6865,59 @@ impl Browser {
         }
     }
 
+    /// «Назад» и «Вперёд»: сначала история движка, за её краем — своя (`trail.rs`).
+    fn step(&mut self, back: bool) {
+        let Some(tab) = self.tab_mut(self.active) else {
+            return;
+        };
+        let mut can = BOOL(0);
+        if let Some(page) = &tab.page {
+            unsafe {
+                let _ = if back {
+                    page.view.CanGoBack(&mut can)
+                } else {
+                    page.view.CanGoForward(&mut can)
+                };
+            }
+        }
+        if tab.trail.engine_can(back, can.as_bool()) {
+            // спящую сначала будим: иначе страница уйдёт назад невидимой под экраном сна
+            self.wake_active();
+            self.with_view(|v| unsafe {
+                if back {
+                    v.GoBack()
+                } else {
+                    v.GoForward()
+                }
+            });
+            return;
+        }
+        let alive = tab.page.is_some() && !tab.dozing;
+        let current = tab.url.clone();
+        match tab.trail.step(back, &current, alive) {
+            Some(url) => self.load(url),
+            None => self.wake_active(),
+        }
+    }
+
+    /// Новый адрес в открытой вкладке.
     fn navigate(&mut self, url: String) {
+        if let Some(tab) = self.tab_mut(self.active) {
+            if tab.dozing || tab.page.is_none() || tab.trail.hopping() {
+                let current = tab.url.clone();
+                tab.trail.leave(&current, &url);
+            }
+        }
+        self.load(url);
+    }
+
+    fn load(&mut self, url: String) {
         if let Some(tab) = self.tab_mut(self.active) {
             if tab.dozing {
                 // спящая вкладка уходит на другой адрес: старую страницу не будим, а закрываем —
                 // замороженную (а то и вытесненную в файл подкачки) Chromium сначала
                 // размораживает, и переход ждал этого 3–5 с. Новая страница — за доли секунды;
-                // «Назад» с её начала вернёт на старый адрес
+                // «Назад» помнит `trail`
                 tab.dozing = false;
                 if let Some(page) = tab.page.take() {
                     unsafe {
@@ -6816,7 +6925,6 @@ impl Browser {
                     }
                     tab.asleep = false;
                 }
-                tab.back_to = Some(tab.url.clone()).filter(|u| !pages::is_blank(u));
                 tab.pending = Some(url.clone());
                 let id = self.active;
                 self.create_page(id);
@@ -6894,24 +7002,8 @@ impl Browser {
                     self.with_view(|v| unsafe { v.Reload() });
                 }
             }
-            // спящую сначала будим: иначе страница уйдёт назад невидимой под экраном сна
-            Action::Back => {
-                self.wake_active();
-                let mut can = BOOL(0);
-                self.with_view(|v| unsafe { v.CanGoBack(&mut can) });
-                let back_to = self
-                    .tab_mut(self.active)
-                    .filter(|t| t.page.is_some() && !can.as_bool())
-                    .and_then(|t| t.back_to.take());
-                match back_to {
-                    Some(url) => self.navigate(url),
-                    None => self.with_view(|v| unsafe { v.GoBack() }),
-                }
-            }
-            Action::Forward => {
-                self.wake_active();
-                self.with_view(|v| unsafe { v.GoForward() });
-            }
+            Action::Back => self.step(true),
+            Action::Forward => self.step(false),
             Action::Fullscreen => {
                 self.key_fullscreen = !self.key_fullscreen;
                 self.apply_fullscreen();
@@ -7716,6 +7808,16 @@ fn target_with_url(json: &str) -> Option<String> {
         .flatten()
 }
 
+/// Рекламная вкладка, которую расширение открывает само (AdBlock: «обновлён, купите Premium»).
+/// `chrome.tabs.create` в WebView2 не возвращает вкладку, AdBlock считает показ неудачным и
+/// открывает её снова и снова. Кто открыл, движок не говорит — узнаём по двум меткам сразу:
+/// кампания и `s=ipmnt` (реклама в новой вкладке). Кнопки AdBlock, что нажал человек, — без второй.
+fn extension_ad(url: &str) -> bool {
+    let query = url.split_once('?').map_or("", |(_, q)| q);
+    query.split('&').any(|p| p.starts_with("ipm-campaign-id="))
+        && query.split('&').any(|p| p == "s=ipmnt")
+}
+
 /// Слушать появление новых целей: так видно окна, которые открыли расширения.
 unsafe fn watch_targets(view: &ICoreWebView2, queue: &Rc<Queue>) {
     let Ok(receiver) =
@@ -8154,11 +8256,25 @@ unsafe fn wire_page(
         SourceChangedEventHandler,
         Event::Changed(id)
     );
-    on!(
-        add_HistoryChanged,
-        HistoryChangedEventHandler,
-        Event::Changed(id)
-    );
+    let q = queue.clone();
+    view.add_HistoryChanged(
+        &HistoryChangedEventHandler::create(Box::new(move |view, _| {
+            q.push(Event::Changed(id));
+            let Some(view) = view else { return Ok(()) };
+            let q = q.clone();
+            view.CallDevToolsProtocolMethod(
+                &HSTRING::from("Page.getNavigationHistory"),
+                &HSTRING::from("{}"),
+                &CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |r, json| {
+                    if r.is_ok() {
+                        q.push(Event::Trail(id, json));
+                    }
+                    Ok(())
+                })),
+            )
+        })),
+        &mut token,
+    )?;
     on!(
         add_DocumentTitleChanged,
         DocumentTitleChangedEventHandler,
@@ -8444,6 +8560,20 @@ mod tests {
         unsafe {
             let _ = page.Close();
         }
+    }
+
+    #[test]
+    fn adblock_new_tab_ads_are_recognised() {
+        let ad =
+            "https://getadblock.com/ru/whats-new/?s=ipmnt&ipm-campaign-id=2026-12-23-ab-nt&bc=1";
+        assert!(extension_ad(ad));
+        assert!(!extension_ad(
+            "https://getadblock.com/ru/premium/?s=other&ipm-campaign-id=1"
+        ));
+        assert!(!extension_ad("https://example.com/?s=ipmnt"));
+        assert!(!extension_ad(
+            "https://example.com/s=ipmnt&ipm-campaign-id=1"
+        ));
     }
 
     #[test]

@@ -2482,11 +2482,15 @@
         if (shutCard?.hung) showCard(null);
       }
       // браузер сам поставил фокус в адресную строку этой, новой вкладки — не отбираем
-      const untouched = address.value === shown(state.url);
+      const same = untouched();
+      const moved = !switched && msg.url !== state.url && document.activeElement === address;
       const keep = focusAsked && document.activeElement === address;
       focusAsked = false;
       state = msg;
-      if (switched && keep && untouched) { address.value = shown(state.url); address.select(); }
+      // страница сменила адрес сама: в поле — новый, а кто печатает, тому не мешаем
+      if (moved && !document.hasFocus()) address.blur();
+      else if (moved && same) { address.value = shown(state.url); address.select(); }
+      if (switched && keep && same) { address.value = shown(state.url); address.select(); }
       else if (switched && !keep && document.activeElement === address) address.blur();
       show();
     }
@@ -2625,6 +2629,14 @@
     renderSuggest(data);
   }
 
+  // Щёлкнули по странице или мимо поля: в этом окне поле остаётся «активным», и без этого адрес
+  // так и стоял выделенным и старым. Недописанное не трогаем, пока вкладка не сменит страницу
+  const untouched = () => address.value === shown(state.url);
+  const leaveAddress = () => { if (document.activeElement === address && untouched()) address.blur(); };
+  window.addEventListener("blur", leaveAddress);
+  window.addEventListener("pointerdown", (e) => {
+    if (e.target !== address && !suggestEl.contains(e.target)) leaveAddress();
+  }, true);
   address.addEventListener("focus", () => address.select());
   address.addEventListener("blur", () => closeSuggest());
   address.addEventListener("keydown", (e) => {
