@@ -1,5 +1,5 @@
 // Мини-окно для видео: кнопка на любом видео страницы и связь громкости с ползунком (`src/pip.rs`).
-// Ставится на каждый документ и в каждую рамку. Окно показывает сам движок — тот же элемент <video>,
+// Заодно следит за меткой времени в адресе YouTube. Ставится на каждый документ и в каждую рамку. Окно показывает сам движок — тот же элемент <video>,
 // поэтому звук, время и качество те же, что на странице. Пока на странице нет видео, работы почти нет.
 (() => {
   if (!/^(https?|file):$/.test(location.protocol)) return;
@@ -64,6 +64,23 @@
     const x = e.data && e.data.vzPipVolume;
     if (typeof x === "number" && active) setLevel(active, x);
   });
+  // ---------- YouTube: продолжать с того места, где остановились ----------
+  // «Продолжить» открывает ролик по адресу с `t=22s`, и метка остаётся в адресе вкладки: после перезапуска
+  // браузера ролик снова начинался с 22-й секунды, а новое место YouTube этим затирал. Ушли от метки дальше
+  // 15 с — убираем её, и место подставляет сам YouTube. Без входа в аккаунт он его не помнит: метка полезнее
+  if (window === top && /^(www|m)\.youtube\.com$/.test(location.hostname)) {
+    addEventListener("timeupdate", (e) => {
+      if (location.pathname !== "/watch" || !/[?&]t=/.test(location.search)) return;
+      const v = e.target, url = new URL(location.href);
+      const t = /^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s?)?$/.exec(url.searchParams.get("t"));
+      // не реклама и не ролик-подсказка: у них своё время
+      if (!t || !v.closest("#movie_player") || v.closest(".ad-showing")) return;
+      const from = (t[1] || 0) * 3600 + (t[2] || 0) * 60 + (t[3] || 0) * 1;
+      if (Math.abs(v.currentTime - from) < 15 || !window.ytcfg?.get?.("LOGGED_IN")) return;
+      url.searchParams.delete("t");
+      history.replaceState(history.state, "", url);
+    }, true);
+  }
   if (!BUTTON) return;
 
   // ---------- кнопка на видео ----------

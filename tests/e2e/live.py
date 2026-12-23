@@ -1,4 +1,4 @@
-"""Настоящий интернет (в `run.py` не входит): `python live.py docs|video|store|exts|daily|clip|look [папка для снимков]`."""
+"""Настоящий интернет (в `run.py` не входит): `python live.py docs|video|resume|store|exts|daily|clip|look [папка для снимков]`."""
 import os, sys, time
 from stand import main, wait
 
@@ -43,6 +43,32 @@ def video(s):
     s.shot(page, os.path.join(OUT, "youtube.png"))
     s.open("https://www.twitch.tv/directory")
     s.check("ушли на Twitch — панель на месте, Twitch открылся", s.page("twitch.tv", 20) and s.ev(s.page("twitch.tv"), "innerHeight < screen.height && !document.body.innerText.includes('Не удалось загрузить')"))
+
+
+def resume(s):
+    """Метка `t=` в адресе YouTube не возвращает ролик назад после перезапуска. Вход в аккаунт — поддельный."""
+    s.extra = "--mute-audio"
+    s.start("https://www.youtube.com/watch?v=aqz-KE-bpKQ&t=22s")
+    page = s.page("youtube.com/watch", 25) or s.page("consent.youtube", 5)
+    wait(lambda: s.ev(page, NO_COOKIES, gesture=True), 10)
+    time.sleep(3)
+    page = s.page("youtube.com/watch", 15)
+    player = "document.querySelector('#movie_player')"
+    at = lambda: s.ev(page, player + ".querySelector('video').currentTime")
+    s.ev(page, player + ".querySelector('video').play().then(() => 1, () => 0)", gesture=True)
+    s.check("метка из ссылки работает: начало с 22-й секунды", wait(lambda: 22 <= at() < 37, 10), at())
+    s.ev(page, player + ".seekTo(300, true); 1", gesture=True)
+    s.check("ролик играет дальше", wait(lambda: at() > 303, 15), at())
+    s.check("без входа метка остаётся: YouTube места не помнит", "t=22s" in s.state()["url"], s.state()["url"])
+    s.ev(page, "ytcfg.set('LOGGED_IN', true); 1")
+    s.check("со входом метка ушла из адреса", wait(lambda: s.state()["url"].endswith("/watch?v=aqz-KE-bpKQ"), 5), s.state()["url"])
+    a = at()
+    time.sleep(3)
+    s.check("ролик не прервался, «назад» не прибавилось", at() - a > 2 and not s.state()["back"], (a, at()))
+    s.check("закрылась", s.close() is not None)
+    s.main = s.launch()
+    wait(s.panels, 15)
+    s.check("после перезапуска вкладка без старой метки", wait(lambda: s.state()["tabs"], 10) and "t=" not in s.state()["tabs"][0]["url"], s.state()["tabs"])
 
 
 def store(s):

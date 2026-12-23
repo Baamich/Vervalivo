@@ -1,5 +1,16 @@
 [
   {
+    "version": "0.2.9",
+    "date": "2026-12-23",
+    "items": [
+      {
+        "kind": "fixed",
+        "ru": "YouTube: после перезапуска браузера ролик продолжается с того места, где вы остановились, а не с одной и той же старой секунды.",
+        "en": "YouTube: after a browser restart a video continues from where you stopped, not from the same old second every time."
+      }
+    ]
+  },
+  {
     "version": "0.2.8",
     "date": "2026-12-23",
     "items": [
