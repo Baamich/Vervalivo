@@ -115,7 +115,9 @@ fn ask(batch: &[&str], to: &str) -> Result<Vec<String>, String> {
         .collect::<Vec<_>>()
         .join("&");
     let url = format!("https://translate.googleapis.com/translate_a/t?client=gtx&sl=auto&tl={to}");
-    let mut child = Command::new("curl.exe")
+    let mut command = Command::new("curl.exe");
+    crate::vpn::through(&mut command);
+    let mut child = command
         .args([
             "-sSf",
             "--max-time",

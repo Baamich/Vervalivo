@@ -126,6 +126,8 @@ pub struct Settings {
     /// Windows → громкость), как её поставил человек: у динамиков своя, у наушников своя. Новым
     /// сессиям звука возвращаем её (Windows помнит громкость за общий exe WebView2 и сбрасывала).
     pub mixer_volumes: std::collections::BTreeMap<String, f32>,
+    /// Кнопка VPN: через что и включён ли.
+    pub vpn: crate::vpn::Config,
 }
 
 impl Default for Settings {
@@ -157,6 +159,7 @@ impl Default for Settings {
             auto_update: true,
             ext_updates: true,
             mixer_volumes: std::collections::BTreeMap::new(),
+            vpn: crate::vpn::Config::default(),
         }
     }
 }
@@ -224,6 +227,7 @@ impl Settings {
             "autoUpdate": self.auto_update,
             "extUpdates": self.ext_updates,
             "mixerVolumes": self.mixer_volumes,
+            "vpn": self.vpn.to_value(),
         })
     }
 
@@ -272,6 +276,9 @@ impl Settings {
         }
         if let Some(on) = v["autoUpdate"].as_bool() {
             self.auto_update = on;
+        }
+        if v["vpn"].is_object() {
+            self.vpn = crate::vpn::Config::from_value(&v["vpn"]);
         }
         if let Some(on) = v["extUpdates"].as_bool() {
             self.ext_updates = on;

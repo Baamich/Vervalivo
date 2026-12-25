@@ -79,6 +79,8 @@ pub type UpdateFound = Result<Option<(crate::update::Release, PathBuf)>, String>
 pub const WM_ICON: u32 = WM_APP + 3;
 /// Сообщение окну от потока перевода страницы; в LPARAM — `Box<PageTranslated>`.
 pub const WM_TRANSLATED: u32 = WM_APP + 5;
+/// Сообщение окну от потока, который проверял прокси: в WPARAM — отвечает ли, в LPARAM — номер.
+pub const WM_VPN: u32 = WM_APP + 9;
 /// Вкладка и перевод её текста (или почему не вышло).
 pub type PageTranslated = (u32, Result<Vec<String>, String>);
 
@@ -109,6 +111,8 @@ pub const CAPTURE_TIMER: usize = 12;
 pub const DOWNLOAD_TIMER: usize = 13;
 /// Слежение за мини-окном видео, пока оно открыто (`pip.rs`).
 pub const PIP_TIMER: usize = 14;
+/// VPN-расширение включили, а оно само не подключилось: показать его окно.
+pub const VPN_TIMER: usize = 15;
 /// Сколько процентов памяти Windows занято, когда уснувшие вкладки выгружаются сразу.
 const TIGHT_MEMORY: u32 = 85;
 
@@ -268,6 +272,18 @@ pub enum Event {
     PopupLoaded,
     PopupSize(i32, i32),
     ClosePopup,
+    /// Служебное расширение VPN встало (номер) или нет; страница задания создана; её ответ.
+    VpnHelper(Option<String>),
+    VpnView(Option<ICoreWebView2Controller>),
+    VpnAnswer(String),
+    /// Прокси движка поменялся: «номер расширения режим.чей» (`vpn::note`).
+    VpnNote(String),
+    /// Прокси не принял имя и пароль.
+    VpnRefused,
+    /// Отвечает ли прокси (номер проверки, ответ).
+    VpnAlive(u32, bool),
+    /// Прошло время, за которое VPN-расширение подключается само.
+    VpnLate,
     /// Расширение из окна своей кнопки открывает вкладку.
     PopupTab(String),
     /// История вкладки у движка (ответ `Page.getNavigationHistory`).
@@ -480,6 +496,8 @@ struct Group {
     name: String,
     color: String,
     collapsed: bool,
+    /// Закреплена: стоит слева, сразу за закреплёнными вкладками.
+    pinned: bool,
 }
 
 /// Цвета групп — ключи; сами цвета в панели.
@@ -514,6 +532,7 @@ pub struct Browser {
     /// Меню и карточки поверх страницы: окно панели видно и в них.
     panel_rects: Vec<(f64, f64, f64, f64)>,
     exts: Vec<crate::extensions::Ext>,
+    vpn: crate::vpn::State,
     /// Цели протокола отладки, которые наши (панель, вкладки, окно кнопки).
     own_targets: std::collections::HashSet<String>,
     /// Окна, которые открыли расширения: только их забираем вкладками (`is_extension_window`).
@@ -909,6 +928,7 @@ impl Browser {
             panel_extra: 0,
             panel_rects: Vec::new(),
             exts: Vec::new(),
+            vpn: crate::vpn::State::default(),
             own_targets: std::collections::HashSet::new(),
             extension_targets: std::collections::HashSet::new(),
             adopt_tries: 0,
@@ -968,6 +988,8 @@ impl Browser {
             icons_seen: HashSet::new(),
         };
         browser.settings = Settings::load(&browser.session_dir);
+        browser.vpn_login();
+        browser.apply_smart_screen();
         unsafe {
             set_theme(&browser.chrome_view, &browser.settings.theme);
         }
@@ -1212,6 +1234,7 @@ impl Browser {
         self.parked.push(w);
         self.last_active = window;
         self.layout();
+        self.apply_smart_screen();
         if !private {
             if let Some(saved) = self.last_normal.take() {
                 self.restore_tabs(saved);
@@ -1238,7 +1261,13 @@ impl Browser {
         let ids: Vec<u32> = saved
             .groups
             .into_iter()
-            .map(|g| self.add_group(g.name, g.color, g.collapsed))
+            .map(|g| {
+                let id = self.add_group(g.name, g.color, g.collapsed);
+                if let Some(new) = self.groups.last_mut() {
+                    new.pinned = g.pinned;
+                }
+                id
+            })
             .collect();
         let known = |id: u32, spaces: &crate::spaces::Spaces| {
             if spaces.has(id) {
@@ -1396,9 +1425,7 @@ impl Browser {
                 let _ = PostMessageW(Some(self.window), WM_CLOSE, WPARAM(0), LPARAM(0));
             }
         } else if self.active == id {
-            let next = self.tabs[index.min(self.tabs.len() - 1)].id;
-            self.active = 0;
-            self.activate(next);
+            self.activate_neighbour(index);
         }
         self.panel_dirty = true;
         Some(tab)
@@ -2322,6 +2349,8 @@ impl Browser {
                 }
             }
             Event::Failed(id, status, target, http) => {
+                // не открылось: не прокси ли пропал
+                self.vpn_check(false);
                 let ru = self.menu_words.borrow().ru;
                 if let Some(tab) = self.tab_mut(id) {
                     let Some(page) = &tab.page else { return };
@@ -2582,6 +2611,7 @@ impl Browser {
                 self.exts.retain(|e| e.id != ext.id);
                 self.exts.push(ext);
                 self.push_extensions();
+                self.vpn_guard();
                 // открытые настройки могли спросить список раньше, чем расширение встало
                 let list =
                     HSTRING::from(serde_json::json!({ "extensions": self.ext_list() }).to_string());
@@ -2598,6 +2628,28 @@ impl Browser {
                     }
                 }
             }
+            Event::VpnHelper(id) => self.vpn_helper(id),
+            Event::VpnView(controller) => self.vpn_view(controller),
+            Event::VpnAnswer(text) => self.vpn_answer(&text),
+            Event::VpnNote(text) => {
+                if let Some((id, mode)) = text.split_once(' ') {
+                    if self.vpn.helper.as_deref() == Some(id) {
+                        self.vpn_mode(mode);
+                    }
+                }
+            }
+            Event::VpnRefused => {
+                self.vpn.refused = true;
+                self.each_window(|b| b.panel_dirty = true);
+            }
+            Event::VpnAlive(check, ok) => {
+                if check == self.vpn.check {
+                    self.vpn.checking = false;
+                    self.vpn.dead = !ok;
+                    self.each_window(|b| b.panel_dirty = true);
+                }
+            }
+            Event::VpnLate => self.vpn_late(),
             Event::PopupCreated(controller) => self.popup_created(controller),
             Event::PopupLoaded => self.popup_measure(),
             Event::PopupSize(w, h) => self.popup_resize(w, h),
@@ -3037,7 +3089,7 @@ impl Browser {
             efirra_audio: None,
             audio_ok: None,
         };
-        let at = after.map_or(self.tabs.len(), |i| (i + 1).min(self.tabs.len()));
+        let at = after.map_or(self.tabs.len(), |i| self.place_after(i));
         self.tabs.insert(at, tab);
         self.create_page(id);
         if foreground || self.tabs.len() == 1 {
@@ -3084,7 +3136,7 @@ impl Browser {
 
     fn created(&mut self, id: u32, controller: Option<ICoreWebView2Controller>) {
         let theme = self.settings.theme.clone();
-        let smart_screen = self.settings.smart_screen;
+        let smart_screen = self.smart_screen_on();
         let background = self.background();
         let active = self.active;
         let zoom = self.settings.zoom_factor();
@@ -3503,12 +3555,16 @@ impl Browser {
         }
         if self.active == id {
             // как в Chrome: к открывшей вкладке, иначе соседняя справа, иначе слева
-            let next = tab
+            match tab
                 .opener
-                .filter(|o| self.tab(*o).is_some())
-                .unwrap_or_else(|| self.tabs[index.min(self.tabs.len() - 1)].id);
-            self.active = 0;
-            self.activate(next);
+                .filter(|o| self.tab(*o).is_some_and(|t| self.on_strip(t)))
+            {
+                Some(opener) => {
+                    self.active = 0;
+                    self.activate(opener);
+                }
+                None => self.activate_neighbour(index),
+            }
         }
         self.panel_dirty = true;
     }
@@ -3609,6 +3665,7 @@ impl Browser {
             name,
             color,
             collapsed,
+            pinned: false,
         });
         id
     }
@@ -3630,7 +3687,8 @@ impl Browser {
         out
     }
 
-    /// Порядок: закреплённые слева, вкладки группы подряд (с места первой из них).
+    /// Порядок: закреплённые вкладки, закреплённые группы, остальное; вкладки группы подряд (с места
+    /// первой из них).
     fn normalize(&mut self) {
         let tabs = std::mem::take(&mut self.tabs);
         let (mut pinned, rest): (Vec<Tab>, Vec<Tab>) = tabs.into_iter().partition(|t| t.pinned);
@@ -3638,7 +3696,9 @@ impl Browser {
             t.group = None;
         }
         let mut out = pinned;
-        let mut rest: Vec<Option<Tab>> = rest.into_iter().map(Some).collect();
+        let (held, rest): (Vec<Tab>, Vec<Tab>) =
+            rest.into_iter().partition(|t| self.in_pinned_group(t));
+        let mut rest: Vec<Option<Tab>> = held.into_iter().chain(rest).map(Some).collect();
         for i in 0..rest.len() {
             let Some(tab) = rest[i].take() else { continue };
             let group = tab.group;
@@ -3652,6 +3712,68 @@ impl Browser {
             }
         }
         self.tabs = out;
+    }
+
+    fn in_pinned_group(&self, tab: &Tab) -> bool {
+        tab.group
+            .is_some_and(|g| self.groups.iter().any(|x| x.id == g && x.pinned))
+    }
+
+    /// Куда встаёт вкладка, открытая из вкладки `from`: сразу за ней, но не внутрь её группы и не
+    /// между закреплёнными — за всеми закреплёнными вкладками и группами, чтобы те не съезжали.
+    fn place_after(&self, from: usize) -> usize {
+        let end = self
+            .tabs
+            .get(from)
+            .and_then(|t| t.group)
+            .and_then(|g| self.tabs.iter().rposition(|t| t.group == Some(g)))
+            .unwrap_or(from);
+        let held = self
+            .tabs
+            .iter()
+            .take_while(|t| t.pinned || self.in_pinned_group(t))
+            .count();
+        (end + 1).max(held).min(self.tabs.len())
+    }
+
+    /// Вкладка видна на полосе: не спрятана в свёрнутой группе.
+    fn on_strip(&self, tab: &Tab) -> bool {
+        !tab.group.is_some_and(|g| self.collapsed(g))
+    }
+
+    /// Соседняя с местом `index` видимая вкладка: справа, иначе слева. Свёрнутые группы пропускаем —
+    /// открыть вкладку в них значило бы их развернуть. `skip` — эту группу тоже.
+    fn neighbour(&self, index: usize, skip: Option<u32>) -> Option<u32> {
+        let index = index.min(self.tabs.len());
+        let fits = |t: &&Tab| self.on_strip(t) && (skip.is_none() || t.group != skip);
+        self.tabs[index..]
+            .iter()
+            .find(fits)
+            .or_else(|| self.tabs[..index].iter().rev().find(fits))
+            .map(|t| t.id)
+    }
+
+    /// Открытой вкладки больше нет (стояла на месте `index`): открыть соседнюю, а если остались одни
+    /// свёрнутые группы — новую.
+    fn activate_neighbour(&mut self, index: usize) {
+        self.active = 0;
+        match self.neighbour(index, None) {
+            Some(next) => self.activate(next),
+            None => {
+                self.open_tab(None, true, None, None);
+            }
+        }
+    }
+
+    /// Группу перетащили за ярлык: `to` — место среди вкладок без неё.
+    fn move_group(&mut self, group: u32, to: usize) {
+        let tabs = std::mem::take(&mut self.tabs);
+        let (own, mut rest): (Vec<Tab>, Vec<Tab>) =
+            tabs.into_iter().partition(|t| t.group == Some(group));
+        let to = to.min(rest.len());
+        rest.splice(to..to, own);
+        self.tabs = rest;
+        self.normalize();
     }
 
     /// Группы без вкладок ни в одном окне больше не нужны.
@@ -3726,6 +3848,7 @@ impl Browser {
                     if let Some(tab) = self.tab_mut(new) {
                         tab.group = group;
                     }
+                    self.normalize();
                 }
             }
             "closeOthers" | "closeRight" => {
@@ -3795,18 +3918,26 @@ impl Browser {
                 {
                     // открытую вкладку не прячем: переходим на ближайшую вне группы
                     let index = self.index(self.active).unwrap_or(0);
-                    let outside = |t: &&Tab| t.group != Some(group);
-                    let next = self.tabs[index..]
-                        .iter()
-                        .find(outside)
-                        .or_else(|| self.tabs[..index].iter().rev().find(outside))
-                        .map(|t| t.id);
-                    match next {
+                    match self.neighbour(index, Some(group)) {
                         Some(next) => self.activate(next),
-                        None => return,
+                        // больше ничего не видно: новая вкладка, как в Chrome
+                        None => {
+                            self.open_tab(None, true, None, None);
+                        }
                     }
                 }
                 self.set_collapsed(group, on);
+            }
+            Some(pin @ ("pin" | "unpin")) => {
+                if let Some(g) = self.groups.iter_mut().find(|g| g.id == group) {
+                    g.pinned = pin == "pin";
+                }
+                self.normalize();
+            }
+            Some("move") => {
+                if let Some(to) = msg["index"].as_u64() {
+                    self.move_group(group, to as usize);
+                }
             }
             Some("ungroup") => {
                 for t in self.tabs.iter_mut().filter(|t| t.group == Some(group)) {
@@ -3820,6 +3951,13 @@ impl Browser {
                     .filter(|t| t.group == Some(group))
                     .map(|t| t.id)
                     .collect();
+                // сразу на вкладку вне группы: иначе каждая следующая в ней успела бы открыться
+                if doomed.contains(&self.active) {
+                    let index = self.index(self.active).unwrap_or(0);
+                    if let Some(next) = self.neighbour(index, Some(group)) {
+                        self.activate(next);
+                    }
+                }
                 for id in doomed {
                     self.close_tab(id);
                 }
@@ -3910,6 +4048,8 @@ impl Browser {
         let lower = icon.to_ascii_lowercase();
         if t != tab
             || self.private
+            // качает `curl`, мимо VPN: сайт увидел бы настоящий адрес
+            || self.settings.vpn.on
             || !(lower.starts_with("https://") || lower.starts_with("http://"))
         {
             return;
@@ -3993,9 +4133,39 @@ impl Browser {
 
     /// Расширения запуска встали: отдать вкладкам их первые адреса.
     fn extensions_ready(&mut self) {
+        if self.ext_ready.get() {
+            return;
+        }
+        match self.vpn.hold {
+            // ждём VPN: сигнал о расширениях мог прийти второй раз
+            Some(until) if Instant::now() < until => return,
+            Some(_) => {}
+            None => {
+                let on = self.settings.vpn.on;
+                if on || self.settings.vpn.use_proxy {
+                    // свой прокси убрать, если в прошлый раз вышли раньше ответа
+                    self.vpn_run();
+                    self.vpn_check(false);
+                }
+                if on {
+                    // прокси движок помнит сам, но после обновления расширение ставится заново, и
+                    // первые страницы ушли бы напрямую: ждём подключения, не дольше 5 с
+                    self.vpn.hold = Some(Instant::now() + Duration::from_millis(4900));
+                    unsafe {
+                        let _ = SetTimer(Some(self.host), EXT_READY_TIMER, 5000, None);
+                    }
+                    return;
+                }
+            }
+        }
+        self.release_first_pages();
+    }
+
+    fn release_first_pages(&mut self) {
         if self.ext_ready.replace(true) {
             return;
         }
+        self.vpn_guard();
         unsafe {
             let _ = KillTimer(Some(self.host), EXT_READY_TIMER);
         }
@@ -4029,6 +4199,9 @@ impl Browser {
             session::save_later(&self.session_dir, &session);
         }
         self.save_mixer_volumes();
+        if self.vpn.dead {
+            self.vpn_check(false);
+        }
         // загрузки, о конце которых WebView2 не сообщил (вкладку закрыли, усыпили)
         if self.downloads.refresh() {
             self.each_window(|b| b.panel_dirty = true);
@@ -4149,6 +4322,7 @@ impl Browser {
             .map(|g| {
                 serde_json::json!({
                     "id": g.id, "name": g.name, "color": g.color, "collapsed": g.collapsed,
+                    "pinned": g.pinned,
                 })
             })
             .collect();
@@ -4217,6 +4391,7 @@ impl Browser {
             "ask": ask,
             "capAsk": cap_ask,
             "private": self.private,
+            "vpn": self.vpn_value(),
             "maximized": unsafe { IsZoomed(self.window).as_bool() },
             "profile": self.profile,
             "groups": groups,
@@ -4673,13 +4848,30 @@ impl Browser {
                         let ext = &mut self.exts[i];
                         ext.enabled = false;
                         crate::extensions::set_enabled(&self.chrome_view, ext, false);
+                        let folder = ext.folder();
+                        self.vpn_follow(&folder, false);
                     }
                     _ => {
                         let ext = self.exts.remove(i);
                         crate::extensions::remove(&self.chrome_view, &ext);
+                        self.vpn_forget(&ext.folder());
                     }
                 }
                 self.push_extensions();
+            }
+            Some("vpnToggle") => {
+                // что нужно, говорит панель: двойной щелчок не переключит туда-обратно
+                self.vpn_switch(msg["on"].as_bool() == Some(true));
+            }
+            Some("vpnCard") => self.vpn_card(None),
+            Some("vpnSave") => self.vpn_save(&msg),
+            Some("vpnPopup") => {
+                let id = self.vpn_ext().map(|e| e.id.clone());
+                if let (Some(id), Some(right), Some(bottom)) =
+                    (id, msg["right"].as_f64(), msg["bottom"].as_f64())
+                {
+                    self.open_popup(id, right, bottom);
+                }
             }
             Some("extPopup") => {
                 let (Some(id), Some(right), Some(bottom)) = (
@@ -5547,6 +5739,7 @@ impl Browser {
                     view: Some(view),
                     ready: false,
                 });
+                self.apply_smart_screen();
                 self.layout();
             }
             Err(e) => {
@@ -5616,6 +5809,10 @@ impl Browser {
     /// Значок сайта в своём потоке; каждый `key` — раз за запуск. Ответ — `Event::TileIcon`
     /// с `id` и `key` (адрес плитки или сайт закладки).
     fn fetch_icon(&mut self, id: u32, url: String, key: String) {
+        // значок качает `curl`, мимо VPN: сайт увидел бы настоящий адрес — обойдёмся буквой
+        if self.settings.vpn.on {
+            return;
+        }
         if !self.icon_tried.insert(key.clone()) {
             return;
         }
@@ -5739,6 +5936,7 @@ impl Browser {
                 side.view = Some(view);
                 side.controller = Some(controller);
                 side.creating = false;
+                self.apply_smart_screen();
                 self.side_show(true);
             }
             Err(e) => {
@@ -5940,6 +6138,431 @@ impl Browser {
             .collect()
     }
 
+    /// Проверяет ли сейчас сайты SmartScreen: он ходит к Microsoft и к DNS мимо прокси, поэтому с
+    /// VPN его можно приостановить.
+    fn smart_screen_on(&self) -> bool {
+        let vpn = &self.settings.vpn;
+        self.settings.smart_screen && !(vpn.on && vpn.quiet)
+    }
+
+    /// Всем нашим страницам сразу: движок проверяет сайты, пока этого хочет хоть одна (панель,
+    /// экран сна, перевод, окно расширения), и выключатель на одних вкладках ничего не выключал.
+    fn apply_smart_screen(&self) {
+        let on = self.smart_screen_on();
+        let controllers = [
+            self.popup.as_ref().and_then(|p| p.controller.as_ref()),
+            self.vpn.view.as_ref(),
+            self.side.as_ref().and_then(|s| s.controller.as_ref()),
+        ];
+        let sleep = std::iter::once(&self.sleep_view)
+            .chain(self.parked.iter().map(|w| &w.sleep_view))
+            .filter_map(|s| s.as_ref()?.view.clone());
+        let views = std::iter::once(&self.chrome_view)
+            .chain(self.parked.iter().map(|w| &w.chrome_view))
+            .chain(
+                self.every_tab()
+                    .filter_map(|t| Some(&t.page.as_ref()?.view)),
+            )
+            .cloned()
+            .chain(sleep)
+            .chain(
+                controllers
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|c| unsafe { c.CoreWebView2() }.ok()),
+            );
+        for view in views {
+            unsafe {
+                if let Ok(settings) = view.Settings() {
+                    set_smart_screen(&settings, on);
+                }
+            }
+        }
+    }
+
+    // ---------- VPN (`vpn.rs`) ----------
+
+    /// Расширение, выбранное для VPN.
+    fn vpn_ext(&self) -> Option<&crate::extensions::Ext> {
+        let folder = &self.settings.vpn.ext;
+        self.exts
+            .iter()
+            .find(|e| !folder.is_empty() && e.folder() == *folder)
+    }
+
+    fn vpn_connected(&self) -> bool {
+        matches!(self.vpn.mode.as_str(), "fixed_servers" | "pac_script")
+            && (!self.settings.vpn.use_proxy || self.vpn.own)
+    }
+
+    /// Для кнопки: выключен, подключён, ждём или беда — и почему (ключ словаря панели).
+    fn vpn_value(&self) -> serde_json::Value {
+        let c = &self.settings.vpn;
+        let (state, why) = if !c.on {
+            ("off", "")
+        } else if self.vpn.refused {
+            ("fail", "vpnRefused")
+        } else if self.vpn.dead {
+            ("fail", "vpnDead")
+        } else if self.vpn_connected() {
+            ("on", "")
+        } else if self.vpn.busy {
+            ("wait", "vpnWait")
+        } else if c.use_proxy {
+            ("fail", "vpnConflict")
+        } else if self.vpn.was {
+            ("fail", "vpnLost")
+        } else {
+            ("wait", "vpnOpenExt")
+        };
+        // расширение удалили с диска — щелчок откроет настройки, а не промолчит
+        let set = c.is_set() && (c.use_proxy || self.vpn_ext().is_some());
+        serde_json::json!({ "set": set, "state": state, "why": why })
+    }
+
+    /// Свой прокси с паролем — под рукой, только пока он включён.
+    fn vpn_login(&self) {
+        let c = &self.settings.vpn;
+        let proxy = c.proxy.as_ref().filter(|_| c.on && c.use_proxy);
+        crate::vpn::set_route(&self.session_dir, proxy);
+    }
+
+    fn vpn_switch(&mut self, on: bool) {
+        let on = on
+            && self.settings.vpn.is_set()
+            && (self.settings.vpn.use_proxy || self.vpn_ext().is_some());
+        self.settings.vpn.on = on;
+        self.settings.save(&self.session_dir);
+        let (use_proxy, folder) = (self.settings.vpn.use_proxy, self.settings.vpn.ext.clone());
+        // расширение работает, только пока VPN идёт через него
+        if on || !use_proxy {
+            self.vpn_enable_ext(&folder, on && !use_proxy);
+        }
+        self.vpn.refused = false;
+        self.vpn.dead = false;
+        self.vpn.was = false;
+        self.vpn_login();
+        self.vpn_run();
+        self.vpn_check(true);
+        self.apply_smart_screen();
+        if !on && self.vpn.hold.is_some() {
+            self.release_first_pages();
+        }
+        unsafe {
+            if on && !use_proxy {
+                let _ = SetTimer(Some(self.host), VPN_TIMER, 2500, None);
+            } else {
+                let _ = KillTimer(Some(self.host), VPN_TIMER);
+            }
+        }
+        self.each_window(|b| b.panel_dirty = true);
+    }
+
+    fn vpn_enable_ext(&mut self, folder: &str, on: bool) {
+        let ext = self
+            .exts
+            .iter_mut()
+            .find(|e| e.enabled != on && !folder.is_empty() && e.folder() == folder);
+        if let Some(ext) = ext {
+            ext.enabled = on;
+            crate::extensions::set_enabled(&self.chrome_view, ext, on);
+            self.push_extensions();
+        }
+    }
+
+    /// Выбранное расширение включили или выключили не кнопкой VPN — кнопка следует за ним.
+    fn vpn_follow(&mut self, folder: &str, on: bool) {
+        let c = &self.settings.vpn;
+        if !c.use_proxy && !c.ext.is_empty() && c.ext == folder && c.on != on {
+            self.vpn_switch(on);
+        }
+    }
+
+    /// Выбранное расширение удалили.
+    fn vpn_forget(&mut self, folder: &str) {
+        if self.settings.vpn.ext != folder {
+            return;
+        }
+        self.settings.vpn.ext.clear();
+        if self.settings.vpn.use_proxy {
+            self.settings.save(&self.session_dir);
+        } else {
+            self.vpn_switch(false);
+        }
+    }
+
+    /// Служебное расширение нужно, как только есть хоть одно VPN-расширение: оно закрывает WebRTC.
+    fn vpn_guard(&mut self) {
+        if self.ext_ready.get()
+            && self.vpn.helper.is_none()
+            && !self.vpn.asked
+            && self.exts.iter().any(|e| e.proxy)
+        {
+            self.vpn_install();
+        }
+    }
+
+    fn vpn_install(&mut self) {
+        // уже ставится (`vpn_guard`): ответ будет один на всех
+        if self.vpn.asked {
+            return;
+        }
+        self.vpn.asked = true;
+        let dir = crate::vpn::helper_dir(&self.session_dir);
+        match crate::vpn::write_helper(&dir) {
+            Ok(changed) => {
+                crate::extensions::ensure_helper(&self.chrome_view, dir, changed, &self.queue)
+            }
+            Err(e) => {
+                eprintln!("[vervalivo] служебное расширение VPN: {e}");
+                self.queue.push(Event::VpnHelper(None));
+            }
+        }
+    }
+
+    /// Передать служебному расширению, какой прокси нужен сейчас, и узнать, что вышло.
+    fn vpn_run(&mut self) {
+        if self.vpn.busy {
+            self.vpn.again = true;
+            return;
+        }
+        self.vpn.busy = true;
+        if self.vpn.helper.is_none() {
+            self.vpn_install();
+            return;
+        }
+        let queue = self.queue.clone();
+        let handler = CreateCoreWebView2ControllerCompletedHandler::create(Box::new(
+            move |result, controller| {
+                queue.push(Event::VpnView(result.ok().and(controller)));
+                Ok(())
+            },
+        ));
+        let made = unsafe { self.env.CreateCoreWebView2Controller(self.host, &handler) };
+        if made.is_err() {
+            self.queue.push(Event::VpnView(None));
+        }
+    }
+
+    fn vpn_helper(&mut self, id: Option<String>) {
+        self.vpn.asked = false;
+        self.vpn.helper = id;
+        if self.vpn.busy {
+            self.vpn.busy = false;
+            if self.vpn.helper.is_some() {
+                self.vpn_run();
+            } else {
+                self.vpn_mode("error");
+            }
+        }
+    }
+
+    fn vpn_view(&mut self, controller: Option<ICoreWebView2Controller>) {
+        let (Some(controller), Some(id)) = (controller, self.vpn.helper.clone()) else {
+            self.vpn_answer("vpn:error.view");
+            return;
+        };
+        let c = &self.settings.vpn;
+        let url = crate::vpn::job_url(&id, c.proxy.as_ref().filter(|_| c.on && c.use_proxy));
+        let queue = self.queue.clone();
+        let result = unsafe {
+            (|| -> WinResult<()> {
+                controller.SetIsVisible(false)?;
+                let view = controller.CoreWebView2()?;
+                remember_target(&view, &queue);
+                let mut token = 0i64;
+                let q = queue.clone();
+                view.add_DocumentTitleChanged(
+                    &DocumentTitleChangedEventHandler::create(Box::new(move |view, _| {
+                        let Some(view) = view else { return Ok(()) };
+                        let mut title = PWSTR::null();
+                        view.DocumentTitle(&mut title)?;
+                        let title = take_pwstr(title);
+                        if title.starts_with("vpn:") {
+                            q.push(Event::VpnAnswer(title));
+                        }
+                        Ok(())
+                    })),
+                    &mut token,
+                )?;
+                let q = queue.clone();
+                view.add_NavigationCompleted(
+                    &NavigationCompletedEventHandler::create(Box::new(move |_, args| {
+                        let mut ok = windows::core::BOOL(0);
+                        if let Some(args) = args {
+                            args.IsSuccess(&mut ok)?;
+                        }
+                        if !ok.as_bool() {
+                            q.push(Event::VpnAnswer("vpn:error.page".into()));
+                        }
+                        Ok(())
+                    })),
+                    &mut token,
+                )?;
+                view.Navigate(&HSTRING::from(url))
+            })()
+        };
+        self.vpn.view = Some(controller);
+        self.apply_smart_screen();
+        if result.is_err() {
+            self.vpn_answer("vpn:error.open");
+        }
+    }
+
+    fn vpn_answer(&mut self, text: &str) {
+        if let Some(c) = self.vpn.view.take() {
+            unsafe {
+                let _ = c.Close();
+            }
+        }
+        self.vpn.busy = false;
+        let mode = text.trim_start_matches("vpn:");
+        if mode.starts_with("error") {
+            eprintln!("[vervalivo] VPN: {mode}");
+            // расширения могло не стать в профиле — в следующий раз поставим заново
+            self.vpn.helper = None;
+        }
+        self.vpn_mode(mode);
+        if std::mem::take(&mut self.vpn.again) {
+            self.vpn_run();
+        }
+    }
+
+    fn vpn_mode(&mut self, text: &str) {
+        if let Some((mode, own)) = crate::vpn::read_mode(text) {
+            self.vpn.mode = mode;
+            self.vpn.own = own;
+            if self.settings.vpn.on && self.vpn_connected() {
+                self.vpn.was = true;
+                if self.vpn.hold.is_some() {
+                    self.release_first_pages();
+                }
+            }
+            self.each_window(|b| b.panel_dirty = true);
+        }
+    }
+
+    /// Спросить прокси, отвечает ли он (в потоке). Не отвечает — кнопка об этом скажет, а
+    /// страницы не открываются: мимо прокси молча не ходим. `fresh` — прокси мог смениться, прежний
+    /// ответ не нужен; иначе ждём того, что уже спросили.
+    fn vpn_check(&mut self, fresh: bool) {
+        if self.vpn.checking && !fresh {
+            return;
+        }
+        self.vpn.checking = false;
+        self.vpn.check = self.vpn.check.wrapping_add(1);
+        let c = &self.settings.vpn;
+        let Some(proxy) = c.proxy.clone().filter(|_| c.on && c.use_proxy) else {
+            return;
+        };
+        self.vpn.checking = true;
+        let (window, check) = (self.host.0 as isize, self.vpn.check);
+        std::thread::spawn(move || {
+            let ok = crate::vpn::alive(&proxy.host, proxy.port);
+            unsafe {
+                let _ = PostMessageW(
+                    Some(HWND(window as *mut _)),
+                    WM_VPN,
+                    WPARAM(ok as usize),
+                    LPARAM(check as isize),
+                );
+            }
+        });
+    }
+
+    /// Расширение включено, а VPN не подключён: в первый раз его надо подключить в его окне.
+    fn vpn_late(&mut self) {
+        if !self.settings.vpn.on || self.settings.vpn.use_proxy || self.vpn_connected() {
+            return;
+        }
+        self.focus_window(self.last_active);
+        unsafe {
+            let _ = self
+                .chrome_view
+                .PostWebMessageAsJson(&HSTRING::from(r#"{"vpnPopup":true}"#));
+        }
+    }
+
+    /// Всё для карточки VPN; `error` — чем не подошёл прокси (ключ словаря).
+    fn vpn_card(&self, error: Option<&str>) {
+        let c = &self.settings.vpn;
+        let exts: Vec<_> = self
+            .exts
+            .iter()
+            .filter(|e| e.proxy)
+            .map(|e| {
+                serde_json::json!({
+                    "folder": e.folder(), "name": e.name, "icon": e.icon,
+                    "popup": e.enabled && e.popup.is_some(),
+                })
+            })
+            .collect();
+        let card = serde_json::json!({ "vpnCard": {
+            "exts": exts,
+            "ext": c.ext,
+            "useProxy": c.use_proxy,
+            "quiet": c.quiet,
+            "smartScreen": self.settings.smart_screen,
+            "proxy": c.proxy.as_ref().map(|p| serde_json::json!({
+                "scheme": p.scheme, "address": format!("{}:{}", p.host, p.port), "user": p.user,
+            })),
+            "password": crate::vpn::has_password(&self.session_dir),
+            "error": error,
+        }});
+        unsafe {
+            if error.is_none() {
+                let _ = self
+                    .chrome
+                    .MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
+            }
+            let _ = self
+                .chrome_view
+                .PostWebMessageAsJson(&HSTRING::from(card.to_string()));
+        }
+    }
+
+    /// «Включить» в карточке: запомнить выбор и включить.
+    fn vpn_save(&mut self, msg: &serde_json::Value) {
+        let text = |key: &str| msg[key].as_str().unwrap_or_default();
+        let old = self.settings.vpn.clone();
+        let mut new = old.clone();
+        new.use_proxy = msg["useProxy"].as_bool() == Some(true);
+        new.quiet = msg["quiet"].as_bool() == Some(true);
+        if new.use_proxy {
+            match crate::vpn::parse(text("address"), text("scheme"), text("user")) {
+                Ok((proxy, password)) => {
+                    // пустое поле — пароль прежний, пока адрес и имя те же: чужому прокси не отдаём
+                    let same = old
+                        .proxy
+                        .as_ref()
+                        .is_some_and(|p| p.host == proxy.host && p.user == proxy.user);
+                    let password = password.unwrap_or_else(|| text("password").to_string());
+                    if !same || !password.is_empty() {
+                        crate::vpn::save_password(&self.session_dir, &password);
+                    }
+                    new.proxy = Some(proxy);
+                }
+                Err(e) => {
+                    self.vpn_card(Some(e));
+                    return;
+                }
+            }
+        } else {
+            new.ext = text("ext").to_string();
+        }
+        // прежнее VPN-расширение больше не нужно: два сразу спорили бы за прокси
+        if old.ext != new.ext {
+            self.vpn_enable_ext(&old.ext, false);
+        }
+        self.settings.vpn = new;
+        self.vpn_switch(true);
+        unsafe {
+            let _ = self
+                .chrome_view
+                .PostWebMessageAsJson(&HSTRING::from(r#"{"vpnSaved":true}"#));
+        }
+    }
+
     fn push_extensions(&self) {
         let list: Vec<_> = self
             .exts
@@ -6059,6 +6682,7 @@ impl Browser {
                 controller.SetIsVisible(true)?;
                 let view = controller.CoreWebView2()?;
                 remember_target(&view, &queue);
+                crate::vpn::answer_proxy(&view, &queue);
                 let mut token = 0i64;
                 let q = queue.clone();
                 view.add_WindowCloseRequested(
@@ -6110,6 +6734,7 @@ impl Browser {
             })()
         };
         popup.controller = Some(controller);
+        self.apply_smart_screen();
         if let Err(e) = result {
             eprintln!("[vervalivo] окно расширения: {e}");
             self.close_popup();
@@ -6162,11 +6787,15 @@ impl Browser {
         // рамка окна — по точке с каждой стороны
         let w = ((w.clamp(25, 800) as f64) * k).round() as i32 + 2;
         let h = ((h.clamp(25, 600) as f64) * k).round() as i32 + 2;
+        // кнопка у левого края (VPN): окно не выезжает за наше
+        let mut frame = RECT::default();
+        let x = unsafe { GetWindowRect(self.window, &mut frame) }
+            .map_or(popup.right - w, |_| (popup.right - w).max(frame.left));
         unsafe {
             let _ = SetWindowPos(
                 popup.window,
                 Some(HWND_TOP),
-                popup.right - w,
+                x,
                 popup.top,
                 w,
                 h,
@@ -6443,14 +7072,7 @@ impl Browser {
                 let smart_screen = self.settings.smart_screen;
                 self.settings.apply(&msg["values"]);
                 if self.settings.smart_screen != smart_screen {
-                    let on = self.settings.smart_screen;
-                    for page in self.every_tab().filter_map(|t| t.page.as_ref()) {
-                        unsafe {
-                            if let Ok(settings) = page.view.Settings() {
-                                set_smart_screen(&settings, on);
-                            }
-                        }
-                    }
+                    self.apply_smart_screen();
                 }
                 if self.settings.download_dir != folder {
                     unsafe {
@@ -6507,6 +7129,7 @@ impl Browser {
                 if let Some(i) = self.exts.iter().position(|e| e.id == id) {
                     let ext = self.exts.remove(i);
                     crate::extensions::remove(&self.chrome_view, &ext);
+                    self.vpn_forget(&ext.folder());
                     self.push_extensions();
                 }
                 return;
@@ -6517,6 +7140,8 @@ impl Browser {
                 if let Some(ext) = self.exts.iter_mut().find(|e| e.id == id) {
                     ext.enabled = on;
                     crate::extensions::set_enabled(&self.chrome_view, ext, on);
+                    let folder = ext.folder();
+                    self.vpn_follow(&folder, on);
                     self.push_extensions();
                 }
                 return;
@@ -6988,9 +7613,20 @@ impl Browser {
             Action::RecentTab | Action::RecentTabBack if count > 1 => {
                 self.cycle_tab(action == Action::RecentTab);
             }
-            Action::NextTab if count > 0 => self.activate(self.tabs[(index + 1) % count].id),
-            Action::PrevTab if count > 0 => {
-                self.activate(self.tabs[(index + count - 1) % count].id)
+            // по кругу, мимо вкладок в свёрнутых группах: их на полосе не видно
+            Action::NextTab | Action::PrevTab if count > 0 => {
+                let step = if action == Action::NextTab {
+                    1
+                } else {
+                    count - 1
+                };
+                let next = (1..count)
+                    .map(|n| &self.tabs[(index + n * step) % count])
+                    .find(|t| self.on_strip(t))
+                    .map(|t| t.id);
+                if let Some(next) = next {
+                    self.activate(next);
+                }
             }
             Action::Tab(n) if n < count => self.activate(self.tabs[n].id),
             Action::LastTab if count > 0 => self.activate(self.tabs[count - 1].id),
@@ -7393,6 +8029,7 @@ impl Browser {
                 name: g.name.clone(),
                 color: g.color.clone(),
                 collapsed: g.collapsed,
+                pinned: g.pinned,
             })
             .collect();
         let mut tabs: Vec<SavedTab> = Vec::new();
@@ -7832,7 +8469,11 @@ unsafe fn watch_targets(view: &ICoreWebView2, queue: &Rc<Queue>) {
             let Some(args) = args else { return Ok(()) };
             let mut raw = PWSTR::null();
             args.ParameterObjectAsJson(&mut raw)?;
-            if let Some(id) = extension_window(&take_pwstr(raw)) {
+            let raw = take_pwstr(raw);
+            if let Some(note) = crate::vpn::note(&raw) {
+                q.push(Event::VpnNote(note));
+            }
+            if let Some(id) = extension_window(&raw) {
                 q.push(Event::TargetCreated(id));
             }
             Ok(())
@@ -7850,7 +8491,11 @@ unsafe fn watch_targets(view: &ICoreWebView2, queue: &Rc<Queue>) {
                 let Some(args) = args else { return Ok(()) };
                 let mut raw = PWSTR::null();
                 args.ParameterObjectAsJson(&mut raw)?;
-                if let Some(id) = target_with_url(&take_pwstr(raw)) {
+                let raw = take_pwstr(raw);
+                if let Some(note) = crate::vpn::note(&raw) {
+                    q.push(Event::VpnNote(note));
+                }
+                if let Some(id) = target_with_url(&raw) {
                     q.push(Event::TargetUrl(id));
                 }
                 Ok(())
@@ -8058,6 +8703,7 @@ unsafe fn wire_page(
     cert_allowed: Rc<RefCell<HashSet<String>>>,
 ) -> WinResult<()> {
     let mut token = 0i64;
+    crate::vpn::answer_proxy(view, queue);
     // ошибка сертификата: пропускаем только там, где человек сам нажал «Всё равно перейти»
     // (своя страница ошибки, адреса этого компьютера и домашней сети); иначе — как обычно,
     // переход не удаётся и рисуется своя страница ошибки

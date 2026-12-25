@@ -67,7 +67,9 @@ pub fn parse(json: &str) -> Option<Release> {
 }
 
 fn curl(args: &[&str]) -> Option<Vec<u8>> {
-    let out = Command::new("curl.exe")
+    let mut command = Command::new("curl.exe");
+    crate::vpn::through(&mut command);
+    let out = command
         .args([
             "-sSLfg",
             "--max-time",

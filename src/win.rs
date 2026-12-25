@@ -674,6 +674,18 @@ extern "system" fn window_proc(window: HWND, msg: u32, wparam: WPARAM, lparam: L
             push(Event::Installed(*boxed));
             LRESULT(0)
         }
+        browser::WM_VPN => {
+            // поток спросил прокси, отвечает ли он
+            push(Event::VpnAlive(lparam.0 as u32, wparam.0 != 0));
+            LRESULT(0)
+        }
+        WM_TIMER if wparam.0 == browser::VPN_TIMER => {
+            unsafe {
+                let _ = KillTimer(Some(window), browser::VPN_TIMER);
+            }
+            push(Event::VpnLate);
+            LRESULT(0)
+        }
         WM_TIMER if wparam.0 == browser::POPUP_TIMER => {
             unsafe {
                 let _ = KillTimer(Some(window), browser::POPUP_TIMER);

@@ -254,6 +254,15 @@ unsafe fn dpapi(data: &[u8], protect: bool) -> Option<Vec<u8>> {
     Some(bytes)
 }
 
+/// Зашифровать и расшифровать маленький секрет вне хранилища (пароль прокси, `vpn.rs`).
+pub fn seal(data: &[u8]) -> Option<Vec<u8>> {
+    unsafe { dpapi(data, true) }
+}
+
+pub fn unseal(data: &[u8]) -> Option<Vec<u8>> {
+    unsafe { dpapi(data, false) }
+}
+
 impl Passwords {
     pub fn load(dir: &Path) -> Self {
         let file = dir.join("passwords.dat");

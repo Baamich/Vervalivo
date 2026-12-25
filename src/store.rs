@@ -616,7 +616,9 @@ pub fn check_updates(extensions: &Path, browser_version: &str) -> usize {
             "https://clients2.google.com/service/update2/crx?response=updatecheck&prodversion={browser_version}\
              &acceptformat=crx3&x=id%3D{id}%26v%3D{current}%26installsource%3Dondemand%26uc"
         );
-        let Ok(out) = Command::new("curl.exe")
+        let mut command = Command::new("curl.exe");
+        crate::vpn::through(&mut command);
+        let Ok(out) = command
             .args(["-sSf", "--max-time", "30"])
             .arg(&url)
             .creation_flags(CREATE_NO_WINDOW)
@@ -648,7 +650,9 @@ fn install_to(id: &str, browser_version: &str, target: &Path) -> Result<PathBuf,
         "https://clients2.google.com/service/update2/crx?response=redirect&prodversion={browser_version}\
          &acceptformat=crx3&x=id%3D{id}%26installsource%3Dondemand%26uc"
     );
-    let status = Command::new("curl.exe")
+    let mut command = Command::new("curl.exe");
+    crate::vpn::through(&mut command);
+    let status = command
         .args([
             "-sSLf",
             "--max-time",

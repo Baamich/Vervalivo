@@ -31,6 +31,18 @@ pub struct Ext {
     pub enabled: bool,
     /// Страница настроек (`options_ui.page` или `options_page`), путь внутри расширения.
     pub options: Option<String>,
+    /// Умеет менять прокси — VPN-расширение (`vpn.rs`).
+    pub proxy: bool,
+}
+
+impl Ext {
+    /// Имя папки: в отличие от номера, не меняется.
+    pub fn folder(&self) -> String {
+        self.dir
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    }
 }
 
 /// Выключенные расширения — по имени папки (id WebView2 меняется, папка — нет).
@@ -302,6 +314,59 @@ pub fn add_folder(view: &ICoreWebView2, path: PathBuf, queue: &Rc<Queue>) {
     }
 }
 
+/// Служебное расширение не из `Extensions/` (`vpn.rs`): в списках его нет, номер — событием.
+/// Стоит и не менялось — не переустанавливаем.
+pub fn ensure_helper(view: &ICoreWebView2, dir: PathBuf, changed: bool, queue: &Rc<Queue>) {
+    let Some(profile) = profile(view) else {
+        queue.push(Event::VpnHelper(None));
+        return;
+    };
+    let q = queue.clone();
+    let start = profile.clone();
+    let handler =
+        ProfileGetBrowserExtensionsCompletedHandler::create(Box::new(move |result, list| unsafe {
+            let want = path_id(&dir);
+            if let Some(list) = list.filter(|_| result.is_ok() && !changed) {
+                let mut count = 0u32;
+                let _ = list.Count(&mut count);
+                for i in 0..count {
+                    let mut id = PWSTR::null();
+                    list.GetValueAtIndex(i)?.Id(&mut id)?;
+                    let id = take_pwstr(id);
+                    if Some(&id) == want.as_ref() {
+                        q.push(Event::VpnHelper(Some(id)));
+                        return Ok(());
+                    }
+                }
+            }
+            let answer = q.clone();
+            let done = ProfileAddBrowserExtensionCompletedHandler::create(Box::new(
+                move |result, extension| {
+                    let mut id = PWSTR::null();
+                    let id = match (result, extension) {
+                        (Ok(()), Some(ext)) => ext.Id(&mut id).ok().map(|_| take_pwstr(id)),
+                        (result, _) => {
+                            eprintln!("[vervalivo] служебное расширение VPN: {result:?}");
+                            None
+                        }
+                    };
+                    answer.push(Event::VpnHelper(id));
+                    Ok(())
+                },
+            ));
+            if start
+                .AddBrowserExtension(&HSTRING::from(dir.as_os_str()), &done)
+                .is_err()
+            {
+                q.push(Event::VpnHelper(None));
+            }
+            Ok(())
+        }));
+    if unsafe { profile.GetBrowserExtensions(&handler) }.is_err() {
+        queue.push(Event::VpnHelper(None));
+    }
+}
+
 /// Убрать расширение из профиля и его папку с диска. Сначала профиль, потом папка: пока
 /// расширение работает, его файлы заняты. Не стёрлась — переименовываем, дочистим при запуске,
 /// иначе наполовину удалённая папка встала бы снова.
@@ -476,6 +541,11 @@ pub fn describe(dir: &Path, id: String, name: String) -> Ext {
         .or_else(|| manifest["options_page"].as_str())
         .filter(|p| !p.is_empty() && !p.contains(".."))
         .map(|p| p.trim_start_matches('/').to_string());
+    let proxy = ["permissions", "optional_permissions"]
+        .iter()
+        .filter_map(|k| manifest[*k].as_array())
+        .flatten()
+        .any(|p| p == "proxy");
     Ext {
         id,
         dir: dir.to_path_buf(),
@@ -484,6 +554,7 @@ pub fn describe(dir: &Path, id: String, name: String) -> Ext {
         icon,
         enabled: true,
         options,
+        proxy,
     }
 }
 

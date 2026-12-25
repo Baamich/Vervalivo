@@ -25,6 +25,7 @@ mod settings;
 mod spaces;
 mod themes;
 mod tiles;
+mod vpn;
 
 // Windows: свой Win32 и WebView2
 #[cfg(windows)]

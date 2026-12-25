@@ -26,6 +26,7 @@ pub struct SavedGroup {
     pub name: String,
     pub color: String,
     pub collapsed: bool,
+    pub pinned: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -107,7 +108,7 @@ impl SavedWin {
         let groups: Vec<_> = self
             .groups
             .iter()
-            .map(|g| json!({ "name": g.name, "color": g.color, "collapsed": g.collapsed }))
+            .map(|g| json!({ "name": g.name, "color": g.color, "collapsed": g.collapsed, "pinned": g.pinned }))
             .collect();
         let window = self.window.map(|w| {
             json!({
@@ -132,6 +133,7 @@ impl SavedWin {
                 name: str_of(g, "name").chars().take(100).collect(),
                 color: str_of(g, "color"),
                 collapsed: g["collapsed"].as_bool().unwrap_or(false),
+                pinned: g["pinned"].as_bool().unwrap_or(false),
             })
             .collect();
         let tabs: Vec<SavedTab> = v["tabs"]
@@ -277,6 +279,7 @@ mod tests {
                 name: "Работа".into(),
                 color: "blue".into(),
                 collapsed: true,
+                pinned: true,
             }],
             space: 2,
         };

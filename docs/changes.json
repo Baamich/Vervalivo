@@ -1,5 +1,41 @@
 [
   {
+    "version": "0.3.0",
+    "date": "2026-12-25",
+    "items": [
+      {
+        "kind": "new",
+        "ru": "Кнопка VPN слева от адреса: включает и выключает VPN-расширение или ваш прокси. Правая кнопка мыши — настройки.",
+        "en": "A VPN button to the left of the address turns your VPN extension or your own proxy on and off. Right-click it for settings."
+      },
+      {
+        "kind": "fixed",
+        "ru": "Пока VPN подключён, сайты больше не узнают ваш настоящий адрес через WebRTC.",
+        "en": "While a VPN is connected, sites can no longer learn your real address through WebRTC."
+      },
+      {
+        "kind": "new",
+        "ru": "В настройках VPN можно выключить SmartScreen на время VPN: он проверяет сайты мимо VPN, и провайдер видит их имена. Без него нет предупреждений о поддельных сайтах, поэтому сам он не выключается.",
+        "en": "The VPN settings can pause SmartScreen while the VPN is on: it checks sites outside the VPN, so your provider sees their names. Without it there are no warnings about fake sites, so it is not paused by default."
+      },
+      {
+        "kind": "fixed",
+        "ru": "Microsoft SmartScreen теперь действительно выключается в настройках «Куда ходит Vervalivo».",
+        "en": "Turning Microsoft SmartScreen off under Where Vervalivo connects now really turns it off."
+      },
+      {
+        "kind": "new",
+        "ru": "Группу вкладок можно закрепить слева (правая кнопка по ярлыку) и перетащить за ярлык целиком.",
+        "en": "A tab group can be pinned on the left (right-click its label) and dragged as a whole by its label."
+      },
+      {
+        "kind": "fixed",
+        "ru": "Свёрнутая группа больше не раскрывается, когда вы закрываете вкладку рядом с ней.",
+        "en": "A collapsed group no longer opens when you close the tab next to it."
+      }
+    ]
+  },
+  {
     "version": "0.2.9",
     "date": "2026-12-23",
     "items": [

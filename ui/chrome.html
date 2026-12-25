@@ -132,6 +132,9 @@
   .gchip::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--g); flex: none; }
   .gchip.empty { padding: 0 6px; }
   .gchip.shut { opacity: .8; }
+  .gchip.dragging { opacity: .6; }
+  .gchip svg { width: 11px; height: 11px; flex: none; color: var(--g); }
+  .gchip.held::before { display: none; }
   .gchip span { overflow: hidden; text-overflow: ellipsis; }
   #tabmenu {
     position: absolute; width: 260px; padding: 6px 0;
@@ -195,6 +198,41 @@
   #star { width: 30px; height: 30px; margin-left: 2px; }
   #star svg { width: 18px; height: 18px; }
   #star.on { color: var(--dawn); }
+  /* VPN слева от адреса: горит зелёным, только когда подключён на самом деле */
+  .bar #vpn { width: auto; height: 22px; padding: 0 7px; margin: 0 -4px 0 6px; flex: none; border-radius: 11px; color: var(--dim); font: 600 11px Bahnschrift, "Segoe UI", sans-serif; box-shadow: inset 0 0 0 1px var(--line); }
+  .bar #vpn[hidden] { display: none; }
+  .bar #vpn.on { background: #4cc38a; color: #0d1a13; box-shadow: none; }
+  .bar #vpn.on:hover { background: #63d29c; }
+  .bar #vpn.wait { color: #e0a33a; box-shadow: inset 0 0 0 1px #e0a33a; }
+  .bar #vpn.fail { color: #e5484d; box-shadow: inset 0 0 0 1px #e5484d; }
+  /* карточка VPN под кнопкой */
+  #vpncard {
+    position: absolute; width: 340px; padding: 14px 16px 12px; outline: none;
+    background: var(--sky-2); border: 1px solid var(--line); border-radius: 10px;
+  }
+  #vpncard[hidden], #vpncard [hidden] { display: none; }
+  #vpnHead { font: 600 14px Bahnschrift, "Segoe UI", sans-serif; }
+  #vpnState { color: var(--dim); margin: 4px 0 10px; line-height: 1.4; }
+  #vpnState.bad { color: #e5484d; }
+  #vpnList label { display: flex; align-items: center; gap: 9px; min-height: 32px; padding: 0 8px; margin: 0 -8px; border-radius: 8px; cursor: pointer; }
+  #vpnList label:hover { background: var(--sky-3); }
+  #vpnList input { margin: 0; accent-color: var(--dawn); flex: none; }
+  #vpnList img { width: 16px; height: 16px; flex: none; }
+  #vpnList span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  #vpnNone { color: var(--dim); line-height: 1.4; margin-bottom: 4px; }
+  #vpnFind { display: inline; padding: 0; color: var(--dawn); font: 13px "Segoe UI", sans-serif; }
+  #vpnFind:hover { background: none; text-decoration: underline; }
+  #vpnProxy { display: grid; grid-template-columns: 92px 1fr; gap: 6px; margin: 6px 0 2px; }
+  #vpnProxy input, #vpnProxy select {
+    min-width: 0; height: 30px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--line);
+    background: var(--sky); color: var(--text); font: 13px "Segoe UI", sans-serif; outline: none;
+  }
+  #vpnProxy select { padding: 0 6px; }
+  #vpnProxy input:focus, #vpnProxy select:focus { border-color: var(--dawn); }
+  #vpnProxy .wide { grid-column: 1 / -1; display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  #vpnQuietRow { display: flex; gap: 8px; align-items: flex-start; margin-top: 10px; line-height: 1.4; cursor: pointer; }
+  #vpnQuietRow input { margin: 3px 0 0; accent-color: var(--dawn); }
+  #vpnHint { color: var(--dim); font-size: 12px; margin: 10px 0 12px; line-height: 1.45; }
   /* защищённость соединения слева от адреса */
   #site { display: flex; align-items: center; gap: 5px; height: 26px; padding: 0 8px; margin-right: -4px; border-radius: 13px; color: var(--dim); font: 12px "Segoe UI", sans-serif; white-space: nowrap; flex: none; }
   #site[hidden] { display: none; }
@@ -239,7 +277,7 @@
   .marks::before, .marks::after { content: ""; position: absolute; top: 0; width: 30px; height: 13px; pointer-events: none; }
   .marks::before { left: -30px; background: radial-gradient(30px 13px at 0 100%, transparent 97%, var(--sky-2) 100%); }
   .marks::after { right: -30px; background: radial-gradient(30px 13px at 100% 100%, transparent 97%, var(--sky-2) 100%); }
-  #menu, #tabmenu, #findbar, #ask, #shut, #capask, #pwask, #pwpick, #extask, #bmcard, #suggest, #zoomBubble { z-index: 20; }
+  #menu, #tabmenu, #findbar, #ask, #shut, #capask, #pwask, #pwpick, #extask, #bmcard, #vpncard, #suggest, #zoomBubble { z-index: 20; }
   body.private .marks { background: #1d1838; }
   body.private .marks::before { background: radial-gradient(30px 13px at 0 100%, transparent 97%, #1d1838 100%); }
   body.private .marks::after { background: radial-gradient(30px 13px at 100% 100%, transparent 97%, #1d1838 100%); }
@@ -334,7 +372,7 @@
   #shutWhat { color: var(--dim); margin: 6px 0 12px; line-height: 1.4; }
   #askNever { margin-right: auto; color: var(--dim); }
   .askButtons button { height: 30px; padding: 0 14px; border: 1px solid var(--line); border-radius: 8px; font: 13px "Segoe UI", sans-serif; }
-  #askAllow, #shutOpen, #pwYes, #extYes, #bmDone, #capYes { border-color: var(--dawn); color: var(--dawn); }
+  #askAllow, #shutOpen, #pwYes, #extYes, #bmDone, #capYes, #vpnGo { border-color: var(--dawn); color: var(--dawn); }
   /* своё окно разрешения: звук вкладки для программы, показ экрана сайтом */
   #capask {
     position: absolute; width: 400px; padding: 14px 16px 12px;
@@ -456,6 +494,7 @@
     <svg id="icon-reload" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.7M20 4v5h-5"/></svg>
     <svg id="icon-stop" viewBox="0 0 24 24" hidden><path d="M6 6l12 12M18 6L6 18"/></svg>
   </button>
+  <button id="vpn" hidden>VPN</button>
   <span id="site" hidden></span>
   <input id="address" spellcheck="false" autocomplete="off" data-ph="address">
   <button id="install" hidden></button>
@@ -508,6 +547,23 @@
   <input id="bmFolder" list="bmFolders" spellcheck="false">
   <datalist id="bmFolders"></datalist>
   <div class="askButtons"><button id="bmRemove"></button><button id="bmDone"></button></div>
+</div>
+<div id="vpncard" tabindex="-1" hidden>
+  <div id="vpnHead">VPN</div>
+  <div id="vpnState"></div>
+  <div id="vpnList"></div>
+  <div id="vpnNone"><span id="vpnNoneText"></span> <button id="vpnFind"></button></div>
+  <div id="vpnProxy">
+    <select id="vpnScheme"><option value="http">HTTP</option><option value="https">HTTPS</option><option value="socks5">SOCKS5</option></select>
+    <input id="vpnAddress" spellcheck="false" autocomplete="off" placeholder="1.2.3.4:8080">
+    <div class="wide">
+      <input id="vpnUser" spellcheck="false" autocomplete="off">
+      <input id="vpnPassword" type="password" autocomplete="off">
+    </div>
+  </div>
+  <label id="vpnQuietRow"><input type="checkbox" id="vpnQuiet"><span id="vpnQuietText"></span></label>
+  <div id="vpnHint"></div>
+  <div class="askButtons"><button id="vpnShow"></button><button id="vpnOff"></button><button id="vpnGo"></button></div>
 </div>
 <div id="findbar" hidden>
   <input id="findText" spellcheck="false" autocomplete="off" data-ph="findPh">
@@ -566,6 +622,31 @@
       back: "Назад",
       forward: "Вперёд",
       reload: "Обновить",
+      vpnTipOff: "VPN выключен. Щелчок — включить, правая кнопка — настройки",
+      vpnTipSet: "Настроить VPN",
+      vpnTipOn: "VPN включён. Щелчок — выключить, правая кнопка — настройки",
+      vpnPrivate: "В приватных окнах VPN не действует: сайты видят настоящий адрес",
+      vpnStOff: "Выключен",
+      vpnStOn: "Подключён",
+      vpnWait: "Подключается…",
+      vpnOpenExt: "Расширение включено, но не подключено: нажмите «Подключить» в его окне",
+      vpnConflict: "Прокси занят: его держит другое расширение. Выключите его",
+      vpnDead: "Прокси не отвечает. Страницы не откроются, пока он не ответит или вы не выключите VPN",
+      vpnRefused: "Прокси не принял имя или пароль",
+      vpnBadAddress: "Адрес прокси не похож на правильный: нужно «адрес:порт»",
+      vpnSocksAuth: "SOCKS5 с именем и паролем движок не умеет: возьмите у провайдера HTTP или HTTPS",
+      vpnOwnProxy: "Свой прокси",
+      vpnNone: "VPN-расширений пока нет.",
+      vpnFind: "Найти в магазине",
+      vpnUser: "Имя (если есть)",
+      vpnPassword: "Пароль",
+      vpnPasswordKept: "Пароль сохранён",
+      vpnHint: "Работает что-то одно: расширение или прокси. Пока VPN подключён, сайты не узнают настоящий адрес через WebRTC. Приватные окна идут мимо VPN, а с расширением — ещё перевод и обновления Vervalivo.",
+      vpnLost: "VPN отключился: сайты видят настоящий адрес. Подключите его снова в окне расширения",
+      vpnQuiet: "Не проверять сайты в SmartScreen, пока VPN включён. Он спрашивает о каждом сайте мимо VPN, и провайдер видит их имена. Без него не будет предупреждений о поддельных сайтах",
+      vpnShow: "Открыть расширение",
+      vpnGo: "Включить",
+      vpnOff: "Выключить",
       stop: "Остановить",
       address: "Введите адрес или запрос",
       newTab: "Новая вкладка",
@@ -637,6 +718,8 @@
       tmCloseOthers: "Закрыть другие вкладки",
       tmCloseRight: "Закрыть вкладки справа",
       gmName: "Название группы",
+      gmPin: "Закрепить группу",
+      gmUnpin: "Открепить группу",
       gmUngroup: "Разгруппировать",
       gmClose: "Закрыть группу",
       gmShow: "Свернуть или развернуть",
@@ -756,6 +839,31 @@
       back: "Back",
       forward: "Forward",
       reload: "Reload",
+      vpnTipOff: "VPN is off. Click to turn on, right-click for settings",
+      vpnTipSet: "Set up a VPN",
+      vpnTipOn: "VPN is on. Click to turn off, right-click for settings",
+      vpnPrivate: "The VPN does not cover private windows: sites see your real address",
+      vpnStOff: "Off",
+      vpnStOn: "Connected",
+      vpnWait: "Connecting…",
+      vpnOpenExt: "The extension is on but not connected: press Connect in its window",
+      vpnConflict: "Another extension controls the proxy. Turn that extension off",
+      vpnDead: "The proxy does not respond. Pages will not open until it does or you turn the VPN off",
+      vpnRefused: "The proxy did not accept the user name or password",
+      vpnBadAddress: "This does not look like a proxy address: use address:port",
+      vpnSocksAuth: "The engine does not support SOCKS5 with a user name and password: ask your provider for HTTP or HTTPS",
+      vpnOwnProxy: "My own proxy",
+      vpnNone: "No VPN extensions yet.",
+      vpnFind: "Find one in the store",
+      vpnUser: "User name (if any)",
+      vpnPassword: "Password",
+      vpnPasswordKept: "Password saved",
+      vpnHint: "Use either an extension or a proxy, not both. While the VPN is connected, sites cannot learn your real address through WebRTC. Private windows bypass the VPN; with an extension, so do translation and Vervalivo updates.",
+      vpnLost: "The VPN has disconnected: sites see your real address. Connect again in the extension window",
+      vpnQuiet: "Do not check sites with SmartScreen while the VPN is on. It asks about every site outside the VPN, so your provider sees their names. Without it there are no warnings about fake sites",
+      vpnShow: "Open extension",
+      vpnGo: "Turn on",
+      vpnOff: "Turn off",
       stop: "Stop",
       address: "Enter an address or search",
       newTab: "New tab",
@@ -827,6 +935,8 @@
       tmCloseOthers: "Close other tabs",
       tmCloseRight: "Close tabs to the right",
       gmName: "Group name",
+      gmPin: "Pin group",
+      gmUnpin: "Unpin group",
       gmUngroup: "Ungroup",
       gmClose: "Close group",
       gmShow: "Collapse or expand",
@@ -1048,19 +1158,31 @@
   const tabMenuEl = $("tabmenu");
 
   let groupMenuClosed = { id: 0, at: 0 };
+  let chipDropped = 0;
   function renderChip(g) {
     const el = document.createElement("div");
-    el.className = "gchip" + (g.name ? "" : " empty") + (g.collapsed ? " shut" : "");
+    el.className = "gchip" + (g.name ? "" : " empty") + (g.collapsed ? " shut" : "") + (g.pinned ? " held" : "");
     el.dataset.group = g.id;
     el.style.setProperty("--g", COLORS[g.color] || COLORS.grey);
     el.title = (g.name ? g.name + "\n" : "") + t("gmShow");
+    if (g.pinned) el.innerHTML = PIN;
     if (g.name) {
       const name = document.createElement("span");
       name.textContent = g.name;
       el.append(name);
     }
-    el.addEventListener("pointerdown", (e) => { if (e.button === 0) e.preventDefault(); });
-    el.addEventListener("click", () => send({ cmd: "group", group: g.id, action: "toggle" }));
+    // зажать и потащить — перенести всю группу; щелчок — свернуть или развернуть
+    el.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      if (UNIX) return;
+      drag = { chip: g, el, x: e.clientX, y: e.clientY, moved: false };
+      el.setPointerCapture(e.pointerId);
+    });
+    el.addEventListener("click", () => {
+      if (performance.now() - chipDropped < 300) return;
+      send({ cmd: "group", group: g.id, action: "toggle" });
+    });
     el.addEventListener("contextmenu", (e) => {
       e.preventDefault();
       // правая кнопка сначала уводит фокус — меню этой группы уже закрылось: не открываем снова
@@ -1170,6 +1292,7 @@
     }
     tabMenuEl.replaceChildren(
       input, colors, sep(),
+      ...(UNIX ? [] : [menuItem(t(g.pinned ? "gmUnpin" : "gmPin"), () => { save(); send({ cmd: "group", group: g.id, action: g.pinned ? "unpin" : "pin" }); })]),
       menuItem(t("gmUngroup"), () => { save(); send({ cmd: "group", group: g.id, action: "ungroup" }); }),
       menuItem(t("gmClose"), () => send({ cmd: "group", group: g.id, action: "close" })),
     );
@@ -1537,6 +1660,124 @@
   // щелчок мимо карточки — сохранить и закрыть
   bmEl.addEventListener("focusout", (e) => { if (!bmEl.contains(e.relatedTarget)) closeBookmarkCard(true); });
 
+  // ---------- VPN ----------
+  const vpnBtn = $("vpn");
+  const vpnEl = $("vpncard");
+  function vpnWhy() {
+    const v = state.vpn;
+    if (v.state !== "off" && state.private) return t("vpnPrivate");
+    return t(v.why || (v.state === "on" ? "vpnStOn" : "vpnStOff"));
+  }
+  function renderVpn() {
+    // на Linux и macOS кнопки нет: движок там другой
+    vpnBtn.hidden = !state.vpn;
+    if (!state.vpn) return;
+    const v = state.vpn;
+    // панель обновляется при каждой смене заголовка любой вкладки
+    const key = JSON.stringify([v, !!state.private, lang]);
+    if (vpnBtn.dataset.key === key) return;
+    vpnBtn.dataset.key = key;
+    vpnBtn.className = v.state === "off" ? "" : state.private ? "wait" : v.state;
+    vpnBtn.title = !v.set ? t("vpnTipSet") : v.state === "off" ? t("vpnTipOff")
+      : v.state === "on" && !state.private ? t("vpnTipOn") : vpnWhy();
+    if (!vpnEl.hidden) renderVpnCard();
+  }
+  let vpnCard = null;
+  function vpnUsesProxy() { return vpnEl.querySelector("input[name=vpnUse]:checked")?.value === ""; }
+  function renderVpnCard() {
+    const v = state.vpn;
+    const bad = vpnCard.error || (v.state === "fail" && v.why);
+    $("vpnState").textContent = vpnCard.error ? t(vpnCard.error) : vpnWhy();
+    $("vpnState").classList.toggle("bad", !!bad);
+    const picked = vpnEl.querySelector("input[name=vpnUse]:checked");
+    $("vpnProxy").hidden = !vpnUsesProxy();
+    $("vpnOff").hidden = v.state === "off";
+    // уже включено и ничего не меняли — включать нечего
+    $("vpnGo").hidden = v.state !== "off" && !vpnCard.dirty;
+    $("vpnGo").disabled = !picked;
+    $("vpnShow").hidden = v.state === "off" || vpnCard.useProxy || !vpnCard.exts.some((x) => x.folder === vpnCard.ext && x.popup);
+    overlays();
+  }
+  function openVpnCard(card) {
+    // ошибка в открытой карточке: набранное не стираем
+    if (card.error && !vpnEl.hidden) { vpnCard.error = card.error; renderVpnCard(); return; }
+    closeMenu();
+    closeTabMenu();
+    vpnCard = card;
+    const only = !card.exts.length;
+    const row = (value, name, icon, on) => {
+      const el = document.createElement("label");
+      const pick = Object.assign(document.createElement("input"), { type: "radio", name: "vpnUse", value, checked: on });
+      el.append(pick);
+      if (icon) el.append(Object.assign(document.createElement("img"), { src: icon, alt: "" }));
+      el.append(Object.assign(document.createElement("span"), { textContent: name }));
+      return el;
+    };
+    const known = card.exts.some((x) => x.folder === card.ext);
+    $("vpnList").replaceChildren(
+      ...card.exts.map((x, i) => row(x.folder, x.name, x.icon, !card.useProxy && (known ? x.folder === card.ext : i === 0))),
+      row("", t("vpnOwnProxy"), null, card.useProxy || only));
+    $("vpnNone").hidden = !only;
+    $("vpnNoneText").textContent = t("vpnNone");
+    $("vpnFind").textContent = t("vpnFind");
+    $("vpnScheme").value = card.proxy?.scheme || "http";
+    $("vpnAddress").value = card.proxy?.address || "";
+    $("vpnUser").value = card.proxy?.user || "";
+    $("vpnUser").placeholder = t("vpnUser");
+    $("vpnPassword").value = "";
+    $("vpnPassword").placeholder = t(card.password ? "vpnPasswordKept" : "vpnPassword");
+    $("vpnQuiet").checked = card.quiet;
+    $("vpnQuietText").textContent = t("vpnQuiet");
+    $("vpnQuietRow").hidden = !card.smartScreen;
+    $("vpnHint").textContent = t("vpnHint");
+    $("vpnShow").textContent = t("vpnShow");
+    $("vpnGo").textContent = t("vpnGo");
+    $("vpnOff").textContent = t("vpnOff");
+    vpnEl.hidden = false;
+    const at = vpnBtn.getBoundingClientRect();
+    vpnEl.style.left = Math.max(RAIL_W + 8, at.left) + "px";
+    vpnEl.style.top = (document.querySelector(".bar").getBoundingClientRect().bottom + 4) + "px";
+    renderVpnCard();
+    vpnEl.focus();
+  }
+  function closeVpnCard() {
+    if (vpnEl.hidden) return;
+    vpnEl.hidden = true;
+    $("vpnPassword").value = "";
+    overlays();
+    send({ cmd: "focusActive" });
+  }
+  function openVpnPopup() {
+    const at = vpnBtn.getBoundingClientRect();
+    send({ cmd: "vpnPopup", right: at.left + 340, bottom: document.querySelector(".bar").getBoundingClientRect().bottom });
+  }
+  function vpnGo() {
+    if ($("vpnGo").disabled || $("vpnGo").hidden) return;
+    vpnCard.error = null;
+    const pick = vpnEl.querySelector("input[name=vpnUse]:checked").value;
+    if (!pick && !$("vpnAddress").value.trim()) { vpnCard.error = "vpnBadAddress"; renderVpnCard(); $("vpnAddress").focus(); return; }
+    send({ cmd: "vpnSave", useProxy: !pick, ext: pick, scheme: $("vpnScheme").value, address: $("vpnAddress").value,
+      quiet: $("vpnQuiet").checked, user: $("vpnUser").value, password: $("vpnPassword").value });
+  }
+  vpnEl.addEventListener("input", () => { vpnCard.dirty = true; vpnCard.error = null; renderVpnCard(); });
+  vpnEl.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") closeVpnCard();
+    else if (e.key === "Enter" && e.target.tagName !== "BUTTON") vpnGo();
+  });
+  vpnEl.addEventListener("focusout", (e) => { if (!vpnEl.contains(e.relatedTarget)) closeVpnCard(); });
+  $("vpnGo").onclick = vpnGo;
+  $("vpnOff").onclick = () => { send({ cmd: "vpnToggle", on: false }); closeVpnCard(); };
+  $("vpnShow").onclick = () => { vpnEl.hidden = true; overlays(); openVpnPopup(); };
+  $("vpnFind").onclick = () => { closeVpnCard(); send({ cmd: "openTab", url: "https://chromewebstore.google.com/search/VPN" }); };
+  // фокус остаётся в карточке, если она открыта: иначе щелчок закрыл бы её и тут же открыл снова
+  vpnBtn.addEventListener("pointerdown", (e) => { if (!vpnEl.hidden) e.preventDefault(); });
+  vpnBtn.onclick = () => {
+    if (!vpnEl.hidden) closeVpnCard();
+    else if (!state.vpn.set) send({ cmd: "vpnCard" });
+    else send({ cmd: "vpnToggle", on: state.vpn.state === "off" });
+  };
+  vpnBtn.addEventListener("contextmenu", (e) => { e.preventDefault(); if (vpnEl.hidden) send({ cmd: "vpnCard" }); });
+
   // ---------- загрузки ----------
   const PAUSE = '<svg viewBox="0 0 24 24"><path d="M9 6v12M15 6v12"/></svg>';
   const PLAY = '<svg viewBox="0 0 24 24"><path d="M8 5l11 7-11 7z"/></svg>';
@@ -1672,20 +1913,23 @@
     if (!drag.moved && Math.abs(e.clientX - drag.x) < 6 && Math.abs(e.clientY - drag.y) < 6) return;
     drag.moved = true;
     el.classList.add("dragging");
+    if (drag.chip) { dragChip(e); return; }
     // утащили вниз от полосы или за окно — вкладка уйдёт в другое окно
     const strip = document.querySelector(".strip").getBoundingClientRect();
     drag.out = e.clientY > strip.bottom + 40 || e.clientY < -8 || e.clientX < -8 || e.clientX > innerWidth + 8;
     el.classList.toggle("out", drag.out);
     if (drag.out) return;
     // вкладка остаётся на месте, черта показывает, куда встанет: без прыжков туда-обратно
-    const others = [...tabsEl.querySelectorAll(".tab")].filter((c) => c !== el && !c.classList.contains("collapsed"));
+    // ярлык группы — тоже место: перед ним значит перед всей группой, а не за её спрятанными вкладками
+    const others = [...tabsEl.querySelectorAll(".tab, .gchip")].filter((c) => c !== el && !c.classList.contains("collapsed"));
     const before = others.find((c) => {
       const r = c.getBoundingClientRect();
       return e.clientX < r.left + r.width / 2;
     });
     // номер — среди всех вкладок окна (и свёрнутых в группу), без перетаскиваемой
     const all = [...tabsEl.querySelectorAll(".tab")].filter((c) => c !== el);
-    drag.index = before ? all.indexOf(before) : all.length;
+    const first = before?.classList.contains("gchip") ? all.find((c) => c.dataset.group === before.dataset.group) : before;
+    drag.index = first ? all.indexOf(first) : all.length;
     // под мышью вкладка группы или её ярлык — вкладка встанет в эту группу, даже если в группе
     // одна вкладка; под мышью вкладка без группы — вне групп; иначе решают соседи
     const hit = document.elementFromPoint(e.clientX, e.clientY)?.closest(".tab, .gchip");
@@ -1697,23 +1941,60 @@
         if (inGroup.length) drag.index = all.indexOf(inGroup[inGroup.length - 1]) + 1;
       }
     }
-    let drop = $("tabDrop");
-    if (!drop) { drop = Object.assign(document.createElement("div"), { id: "tabDrop" }); tabsEl.append(drop); }
-    const box = tabsEl.getBoundingClientRect();
     const ref = before || others[others.length - 1];
     const x = !ref ? 0 : before ? ref.getBoundingClientRect().left - 2 : ref.getBoundingClientRect().right + 2;
-    drop.style.left = (x - box.left - 1.5 + tabsEl.scrollLeft) + "px";
     // черта цвета группы, в которую встанет вкладка
-    const color = drag.group && hit ? getComputedStyle(hit).getPropertyValue("--g").trim() : "";
+    showDrop(x, drag.group && hit ? getComputedStyle(hit).getPropertyValue("--g").trim() : "");
+  });
+  // черта «встанет сюда»
+  function showDrop(x, color) {
+    let drop = $("tabDrop");
+    if (!drop) { drop = Object.assign(document.createElement("div"), { id: "tabDrop" }); tabsEl.append(drop); }
+    drop.style.left = (x - tabsEl.getBoundingClientRect().left - 1.5 + tabsEl.scrollLeft) + "px";
     drop.style.background = color;
     drop.style.boxShadow = color ? `0 0 8px ${color}` : "";
-  });
+  }
+  // Группа едет целиком и чужую не разрезает: другая группа для неё — один кусок. Закреплённая
+  // остаётся среди закреплённых групп, обычная — среди остальных вкладок
+  function dragChip(e) {
+    const own = String(drag.chip.id);
+    const all = [...tabsEl.querySelectorAll(".tab")].filter((c) => c.dataset.group !== own);
+    const blocks = [];
+    for (const c of tabsEl.querySelectorAll(".tab, .gchip")) {
+      const group = c.dataset.group;
+      if (group === own || c.classList.contains("collapsed")) continue;
+      const r = c.getBoundingClientRect();
+      const last = blocks[blocks.length - 1];
+      if (group && last?.group === group) { last.right = r.right; continue; }
+      blocks.push({
+        group, left: r.left, right: r.right,
+        tab: group ? all.find((x) => x.dataset.group === group) : c,
+        zone: c.classList.contains("pinned") ? "tab" : (state.groups || []).find((g) => String(g.id) === group)?.pinned ? "held" : "free",
+      });
+    }
+    const zone = blocks.filter((b) => b.zone === (drag.chip.pinned ? "held" : "free"));
+    drag.index = undefined;
+    $("tabDrop")?.remove();
+    if (!zone.length) return;
+    const before = zone.find((b) => e.clientX < (b.left + b.right) / 2);
+    const end = zone[zone.length - 1];
+    const tabsOf = (b) => (b.group ? all.filter((x) => x.dataset.group === b.group) : [b.tab]);
+    drag.index = before ? all.indexOf(before.tab) : all.indexOf(tabsOf(end).pop()) + 1;
+    showDrop(before ? before.left - 2 : end.right + 2, COLORS[drag.chip.color] || "");
+  }
   window.addEventListener("pointerup", (e) => {
     if (!drag) return;
-    const { id, el, moved, out, index, group } = drag;
+    const { id, el, moved, out, index, group, chip } = drag;
     drag = null;
     el.classList.remove("dragging", "out");
     $("tabDrop")?.remove();
+    if (chip) {
+      if (!moved) { show(); return; }
+      chipDropped = performance.now();
+      if (index !== undefined) send({ cmd: "group", group: chip.id, action: "move", index });
+      show();
+      return;
+    }
     if (moved && out) send({ cmd: "detach", id, x: e.screenX, y: e.screenY });
     else if (moved && index !== undefined) send({ cmd: "move", id, index, group });
     if (!out) send({ cmd: "focusActive" });
@@ -1798,6 +2079,7 @@
     $("privateText").textContent = t("privateBadge");
     $("private").title = t("privateTip");
     showSite();
+    renderVpn();
     renderAsk();
     renderCapAsk();
     renderPwOffer();
@@ -1814,7 +2096,7 @@
     if (!suggestEl.hidden) return;
     const top = document.querySelector(".bar").getBoundingClientRect().bottom;
     const base = marksEl.hidden ? top : marksEl.getBoundingClientRect().bottom;
-    const els = [menuEl, findEl, askEl, $("shut"), $("capask"), tabMenuEl, $("extmenu"), pwAskEl, pwPickEl, $("extask"), bmEl, $("zoomBubble")].filter((e) => !e.hidden);
+    const els = [menuEl, findEl, askEl, $("shut"), $("capask"), tabMenuEl, $("extmenu"), pwAskEl, pwPickEl, $("extask"), bmEl, vpnEl, $("zoomBubble")].filter((e) => !e.hidden);
     if (!els.length) { send({ cmd: "panelExtra", px: 0 }); return; }
     let bottom = 0;
     const rects = els.map((e) => {
@@ -2459,6 +2741,9 @@
     if (msg.openFind) openFind();
     if (msg.openDownloads) openDownloads();
     if (msg.bookmarkCard) openBookmarkCard(msg.bookmarkCard);
+    if (msg.vpnCard) openVpnCard(msg.vpnCard);
+    if (msg.vpnSaved) closeVpnCard();
+    if (msg.vpnPopup) openVpnPopup();
     if ("pwPick" in msg) renderPwPick(msg.pwPick);
     if (msg.profiles) openProfiles(msg.profiles);
     if (msg.installing) {
