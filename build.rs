@@ -41,12 +41,21 @@ fn windows_resources() {}
 fn windows_resources() {
     println!("cargo:rerun-if-changed=icons/vervalivo.ico");
     let out = PathBuf::from(std::env::var("OUT_DIR").expect("OUT_DIR"));
-    for (bin, package) in [("vervalivo", true), ("vervalivo-setup", false)] {
+    // описание браузера — его имя в Диспетчере задач и микшере, не менять
+    for (bin, description, package) in [
+        ("vervalivo", "Vervalivo", true),
+        ("vervalivo-setup", "Vervalivo Setup", false),
+    ] {
         let mut res = tauri_winres::WindowsResource::new();
         // номер 1: окно берёт значок отсюда же (LoadIconW с MAKEINTRESOURCE(1))
         res.set_icon_with_id("icons/vervalivo.ico", "1");
         res.set("ProductName", "Vervalivo");
-        res.set("FileDescription", "Vervalivo");
+        res.set("FileDescription", description);
+        // кто сделал и как файл называется: без этих строк exe безымянный, а такие антивирусы
+        // подозревают чаще (`.claude/docs/security.md`, «Ложные срабатывания»)
+        res.set("CompanyName", "Baamich");
+        res.set("InternalName", bin);
+        res.set("OriginalFilename", &format!("{bin}.exe"));
         res.set("LegalCopyright", "© 2026 Baamich");
         let package = if package { PACKAGE } else { "" };
         res.set_manifest(&format!(

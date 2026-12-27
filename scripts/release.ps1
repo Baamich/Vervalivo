@@ -76,4 +76,21 @@ try {
 Write-Sha $setup
 Write-Sig $setup "vervalivo-setup"
 
+# Defender's cloud model sometimes takes a new unsigned exe for a trojan (Bearfoos.*!ml): find out
+# here, not from users. Scan only: nothing is removed, folder exclusions do not apply.
+$mp = @("$env:ProgramData\Microsoft\Windows Defender\Platform\*\MpCmdRun.exe", "$env:ProgramFiles\Windows Defender\MpCmdRun.exe") |
+  ForEach-Object { Get-Item $_ -ErrorAction SilentlyContinue } | Select-Object -First 1
+$flagged = @()
+foreach ($file in @($exe, $setup)) {
+  $name = Split-Path -Leaf $file
+  if (-not $mp) { Write-Warning "$name was NOT scanned: MpCmdRun.exe not found"; continue }
+  $report = & $mp.FullName -Scan -ScanType 3 -File $file -DisableRemediation
+  if ($LASTEXITCODE -eq 0) { Write-Host "$name  Defender: clean"; continue }
+  $report | Write-Host
+  $flagged += $name
+}
+if ($flagged) {
+  throw "Defender did not pass: $($flagged -join ', '). Do not publish. Send the files as 'Software developer', 'Incorrectly detected' to https://www.microsoft.com/en-us/wdsi/filesubmission and run this script again after the answer."
+}
+
 Write-Host "Upload all six files from dist\ to a GitHub release tagged v$version (notes: docs\CHANGELOG.md)."

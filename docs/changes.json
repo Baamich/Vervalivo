@@ -1,5 +1,21 @@
 [
   {
+    "version": "0.3.1",
+    "date": "2026-12-27",
+    "items": [
+      {
+        "kind": "fixed",
+        "ru": "Удаление Vervalivo больше не стирает чужие файлы, если браузер поставили в папку, где уже что-то лежало.",
+        "en": "Removing Vervalivo no longer deletes other files if the browser was installed into a folder that already had something in it."
+      },
+      {
+        "kind": "improved",
+        "ru": "В файлах программы указано, кто её сделал. Новые версии перед выпуском проверяются Защитником Windows.",
+        "en": "The program files now say who made them. New versions are scanned with Windows Defender before release."
+      }
+    ]
+  },
+  {
     "version": "0.3.0",
     "date": "2026-12-25",
     "items": [

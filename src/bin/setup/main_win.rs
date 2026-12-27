@@ -454,7 +454,10 @@ fn uninstall(dir: &Path, data: bool, window: Option<HWND>, ask: bool) -> Result<
             return Err(close_first());
         }
     }
-    let _ = std::fs::remove_file(dir.join("vervalivo.old.exe"));
+    // только свои файлы, по именам: в папке, вписанной руками, может лежать чужое
+    for name in ["vervalivo.old.exe", "uninstall.old.exe", UNINSTALLER] {
+        let _ = std::fs::remove_file(dir.join(name));
+    }
     if !test_mode() {
         // браузер уже закрыт (проверено выше): Windows закрыла бы его вместе с пакетом
         let _ = package::unregister();
@@ -463,6 +466,9 @@ fn uninstall(dir: &Path, data: bool, window: Option<HWND>, ask: bool) -> Result<
     let (start, desk) = shortcut_paths(dir);
     let _ = std::fs::remove_file(start);
     let _ = std::fs::remove_file(desk);
+    if test_mode() {
+        let _ = std::fs::remove_dir_all(dir.join("shortcuts"));
+    }
     unsafe {
         let _ = RegDeleteTreeW(HKEY_CURRENT_USER, &HSTRING::from(uninstall_key()));
         if !test_mode() {
@@ -481,10 +487,11 @@ fn uninstall(dir: &Path, data: bool, window: Option<HWND>, ask: bool) -> Result<
             let _ = std::fs::remove_dir_all(local.join(APP));
         }
     }
-    // себя удалить нельзя, пока работаем: через пару секунд после выхода — cmd без окна
+    // себя удалить нельзя, пока работаем: через пару секунд после выхода — cmd без окна.
+    // `rmdir` без `/s`: уйдёт только пустая папка, чужие файлы в ней целы
     let me = std::env::current_exe().map_err(|e| e.to_string())?;
     let script = format!(
-        "ping -n 3 127.0.0.1 >nul & del /f /q \"{}\" & rmdir /s /q \"{}\"",
+        "ping -n 3 127.0.0.1 >nul & del /f /q \"{}\" & rmdir \"{}\"",
         me.display(),
         dir.display()
     );
