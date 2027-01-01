@@ -33,7 +33,7 @@ jobs:
         run: grep -E "panicked|FAILED|left:|right:|assertion" test.log | head -20 | while read -r line; do echo "::error::$line"; done
       - name: Vervalivo.app for Apple Silicon and Intel
         run: sh scripts/macos-app.sh --universal
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: vervalivo-macos
           path: |
@@ -64,7 +64,7 @@ jobs:
           chmod 755 $D/vervalivo $D/install.sh
           tar czf $D.tar.gz $D
           sha256sum $D.tar.gz > $D.tar.gz.sha256
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: vervalivo-linux
           path: |
